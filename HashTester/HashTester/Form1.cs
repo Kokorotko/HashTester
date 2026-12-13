@@ -30,7 +30,7 @@ namespace HashTester
 
         Hasher.HashingAlgorithm algorithm;
         Hasher hasher = new Hasher();
-        readonly string programVersion = "2.0.0"; //
+        readonly string programVersion = "2.1.0";
         private bool updateAvailable = false;
         FontScaling scaling;
 
@@ -76,7 +76,7 @@ namespace HashTester
             }
             else
             {
-                MessageBox.Show(Languages.Translate(Languages.L.InputCancelled), Languages.Translate(Languages.L.Error), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(Languages.Translate(Languages.L.InputCancelled), Languages.Translate(Languages.L.Info), MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
         }
 
@@ -122,6 +122,7 @@ namespace HashTester
             OutputHandler outputHandler = new OutputHandler(algorithm);
             string[] outputString = new string [originalText.Length];
             if (askForSaltPepper) usingSaltAndPepper = hasher.IsUsingSaltAndPepper(out isSaltUsed, out isPepperUsed, out salt, out pepper);
+            if (!usingSaltAndPepper && hasher.LastSaltPepperDialogCancelled) return; //The user cancelled the dialog ==> the whole action is cancelled
             for (int i = 0; i < originalText.Length; i++)
             {
                 string hash = string.Empty;
@@ -154,7 +155,8 @@ namespace HashTester
                 List<string> lines = new List<string>();
                 while (!reader.EndOfStream)
                 {
-                    lines.Add(reader.ReadLine());
+                    string line = reader.ReadLine();
+                    if (!string.IsNullOrEmpty(line)) lines.Add(line); //Empty lines are not hashed
                 }
                 ProcessingHash(lines.ToArray(), algorithm, askForSaltPepper);
             }
@@ -167,9 +169,11 @@ namespace HashTester
         /// <param name="originalText"></param>
         /// <param name="algorithm"></param>
         /// <param name="listbox"></param>
-        public void ProcessingHash(string[] originalText, Hasher.HashingAlgorithm[] algorithm, ListBox listbox)
+        public static void ProcessingHash(string[] originalText, Hasher.HashingAlgorithm[] algorithm, ListBox listbox)
         {
+            Hasher hasher = new Hasher(); //Static, so MultipleHashing does not need a whole Form1 instance
             bool usingSaltAndPepper = hasher.IsUsingSaltAndPepper(out bool isSaltUsed, out bool isPepperUsed, out string salt, out string pepper);
+            if (!usingSaltAndPepper && hasher.LastSaltPepperDialogCancelled) return; //The user cancelled the dialog ==> the whole action is cancelled
             List<string> outputString = new List<string>();
             OutputHandler outputHandler;
             for (int i = 0; i < originalText.Length; i++)
@@ -201,7 +205,7 @@ namespace HashTester
         /// </summary>
         /// <param name="algorithm"></param>
         /// <param name="listbox">Listbox for output</param>
-        public void ProcessingHashTXTInput(Hasher.HashingAlgorithm[] algorithm, ListBox listbox)
+        public static void ProcessingHashTXTInput(Hasher.HashingAlgorithm[] algorithm, ListBox listbox)
         {
             OpenFileDialog openFileDialog = new OpenFileDialog();
             openFileDialog.InitialDirectory = Settings.DirectoryExeBase;
@@ -212,14 +216,15 @@ namespace HashTester
                     List<string> text = new List<string>();
                     while (!reader.EndOfStream)
                     {
-                        text.Add(reader.ReadLine());
+                        string line = reader.ReadLine();
+                        if (!string.IsNullOrEmpty(line)) text.Add(line); //Empty lines are not hashed
                     }
                     ProcessingHash(text.ToArray(), algorithm, listbox);
                 }
             }
             else
             {
-                MessageBox.Show(Languages.Translate(Languages.L.InputCancelled), "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(Languages.Translate(Languages.L.InputCancelled), Languages.Translate(Languages.L.Info), MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
         }
         #endregion
@@ -342,11 +347,12 @@ namespace HashTester
         public async Task CheckForUpdates()
         {
             if (!NetworkInterface.GetIsNetworkAvailable()) return; //Dont check for updates when there is no internet...stupid
-            if (!GithubAPI.CheckGithubAPITime()) return; //Please dont spam the Github API :( - 12 hours delay
+            if (!GithubAPI.CheckGithubAPITime()) return; //Please dont spam the Github API :( - 24 hours delay
             try
             {
                 GithubAPI githubAPI = new GithubAPI();
                 string githubVersionString = await githubAPI.GetVersion();
+                if (string.IsNullOrWhiteSpace(githubVersionString)) return; //Unreadable tag ==> silently skip
                 Settings.GithubRequestAPI = DateTime.Now;
                 Version githubVersionL = new Version(githubVersionString);
                 Version currentVersion = new Version(programVersion);
@@ -354,17 +360,17 @@ namespace HashTester
                 {
                     if (githubVersionL.Major > currentVersion.Major)
                     {
-                        if (Settings.RemindUpdate) MessageBox.Show(Languages.Translate(Languages.L.ANewVersionOfTheApplicationIsAvailableAtHttpsgithubcomkokorotkohashtesterreleases) + "\n" + Languages.Translate(Languages.L.NewVersion) + ": " + githubVersionString + "\n" + Languages.Translate(Languages.L.CurrentVersion) + ": " + programVersion, Languages.Translate(Languages.L.ANewVersionOfTheApplicationIsAvailableAtHttpsgithubcomkokorotkohashtesterreleases), MessageBoxButtons.OKCancel, MessageBoxIcon.Information);
+                        if (Settings.RemindUpdate) MessageBox.Show(Languages.Translate(Languages.L.AMajorUpdateIsAvailableAtHttpsgithubcomkokorotkohashtesterreleases) + "\n" + Languages.Translate(Languages.L.NewVersion) + ": " + githubVersionString + "\n" + Languages.Translate(Languages.L.CurrentVersion) + ": " + programVersion, Languages.Translate(Languages.L.ANewVersionOfTheApplicationIsAvailableAtHttpsgithubcomkokorotkohashtesterreleases), MessageBoxButtons.OK, MessageBoxIcon.Information); //Nothing to cancel
                         updateAvailable = true;
                     }
                     else if (githubVersionL.Minor > currentVersion.Minor) //medium Update
                     {
-                        if (Settings.RemindUpdate) MessageBox.Show(Languages.Translate(Languages.L.AMajorUpdateIsAvailableAtHttpsgithubcomkokorotkohashtesterreleases) + "\n" + Languages.Translate(Languages.L.NewVersion) + ": " + githubVersionString + "\n" + Languages.Translate(Languages.L.CurrentVersion) + ": " + programVersion, Languages.Translate(Languages.L.ANewVersionOfTheApplicationIsAvailableAtHttpsgithubcomkokorotkohashtesterreleases), MessageBoxButtons.OKCancel, MessageBoxIcon.Information);
+                        if (Settings.RemindUpdate) MessageBox.Show(Languages.Translate(Languages.L.ANewVersionOfTheApplicationIsAvailableAtHttpsgithubcomkokorotkohashtesterreleases) + "\n" + Languages.Translate(Languages.L.NewVersion) + ": " + githubVersionString + "\n" + Languages.Translate(Languages.L.CurrentVersion) + ": " + programVersion, Languages.Translate(Languages.L.ANewVersionOfTheApplicationIsAvailableAtHttpsgithubcomkokorotkohashtesterreleases), MessageBoxButtons.OK, MessageBoxIcon.Information); //Nothing to cancel
                         updateAvailable = true;
                     }
                     else //Small Update
                     {
-                        if (Settings.RemindUpdate) MessageBox.Show(Languages.Translate(Languages.L.AMinorUpdateIsAvailableAtHttpsgithubcomkokorotkohashtesterreleases) + "\n" + Languages.Translate(Languages.L.NewVersion) + ": " + githubVersionString + "\n" + Languages.Translate(Languages.L.CurrentVersion) + ": " + programVersion, Languages.Translate(Languages.L.ANewVersionOfTheApplicationIsAvailableAtHttpsgithubcomkokorotkohashtesterreleases), MessageBoxButtons.OKCancel, MessageBoxIcon.Information);
+                        if (Settings.RemindUpdate) MessageBox.Show(Languages.Translate(Languages.L.AMinorUpdateIsAvailableAtHttpsgithubcomkokorotkohashtesterreleases) + "\n" + Languages.Translate(Languages.L.NewVersion) + ": " + githubVersionString + "\n" + Languages.Translate(Languages.L.CurrentVersion) + ": " + programVersion, Languages.Translate(Languages.L.ANewVersionOfTheApplicationIsAvailableAtHttpsgithubcomkokorotkohashtesterreleases), MessageBoxButtons.OK, MessageBoxIcon.Information); //Nothing to cancel
                         updateAvailable = true;
                     }
                 }
@@ -378,9 +384,10 @@ namespace HashTester
                     }));
                 }
             }
-            catch 
+            catch (Exception ex)
             {
-                if (Settings.RemindUpdate) MessageBox.Show(Languages.Translate(Languages.L.AnErrorHasOccuredWhileTryingToCheckForUpdates), Languages.Translate(Languages.L.Error), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                //No internet, GitHub rate limit, unreadable tag... The user does not need an error at every start
+                Console.WriteLine("Update check failed: " + ex.Message);
                 return;
             }
         }

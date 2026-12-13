@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using static System.Windows.Forms.VisualStyles.VisualStyleElement.Window;
 
@@ -95,7 +96,7 @@ namespace HashTester
             //Console.WriteLine("TurnOnUI: " + parent.Name);
             foreach (Control control in parent.Controls)
             {
-                TurnOnUI(control); //Recursion
+                TurnOnUIRecursion(control); //Recursion
             }
         }
 
@@ -107,9 +108,11 @@ namespace HashTester
         private void File_checksum_Load(object sender, EventArgs e)
         {
             this.Name = Languages.Translate(Languages.L.FileChecksumTool);
+            this.Text = Languages.Translate(Languages.L.FileChecksumTool); //Window title (Name is not shown)
             Settings.LoadSettings();
             FormManagement.LoadForm(this);
             token = new CancellationTokenSource();
+            timerUI.Tick += (timerSender, timerArgs) => UpdateUI(); //Added once, not at every click
             #region Langugages
             buttonFile.Text = Languages.Translate(Languages.L.SelectAFile);
             buttonChecksum.Text = Languages.Translate(Languages.L.ChecksumCheck);
@@ -251,7 +254,7 @@ namespace HashTester
         /// </summary>
         /// <param name="sender"></param>
         /// <param name="e"></param>
-        private void buttonChecksum_Click(object sender, EventArgs e)
+        private async void buttonChecksum_Click(object sender, EventArgs e)
         {
             string checksum = textBoxHash.Text;
             Hasher.HashingAlgorithm fileAlgorithm = Hasher.HashingAlgorithm.MD5; //placeholder
@@ -304,7 +307,19 @@ namespace HashTester
                 {
                     TurnOffUI(this);
                     Checksum checkTemp = new Checksum(fileAlgorithm);
-                    bool isCorrect = checkTemp.CheckCheckSumFromFile(textBoxHash.Text, dialog.FileName);
+                    string hashToCheck = textBoxHash.Text;
+                    string fileToCheck = dialog.FileName;
+                    bool isCorrect;
+                    try
+                    {
+                        isCorrect = await Task.Run(() => checkTemp.CheckCheckSumFromFile(hashToCheck, fileToCheck)); //Not on the UI thread (a big file froze the window)
+                    }
+                    catch (Exception ex)
+                    {
+                        TurnOnUI(this);
+                        MessageBox.Show(Languages.Translate(Languages.L.AnErrorHasOccuredInTheProgram) + Environment.NewLine + ex.Message, Languages.Translate(Languages.L.Error), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        return;
+                    }
                     //checks if the file is correct
                     if (isCorrect)
                     {
@@ -355,8 +370,23 @@ namespace HashTester
             progressBar.Value = 0; //reset bar
             TurnOffUI(this);
             checksum = new Checksum(algorithms);
-            await checksum.GenerateCheckSumFromFile(filename, checkBoxMultiThread.Checked, token); //Generates hashes from a file
-            TurnOnUI(this);
+            SetupTimerForUIUpdate(); //The checksum object exists now, so the timer can show the progress
+            try
+            {
+                await checksum.GenerateCheckSumFromFile(filename, checkBoxMultiThread.Checked, token); //Generates hashes from a file
+                if (checksum.AnyFailed && !token.IsCancellationRequested)
+                {
+                    MessageBox.Show(Languages.Translate(Languages.L.AnErrorHasOccuredInTheProgram), Languages.Translate(Languages.L.Error), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(Languages.Translate(Languages.L.AnErrorHasOccuredInTheProgram) + Environment.NewLine + ex.Message, Languages.Translate(Languages.L.Error), MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                TurnOnUI(this); //The UI must never stay turned off
+            }
         }
 
         /// <summary>
@@ -368,11 +398,8 @@ namespace HashTester
         {
             if (string.IsNullOrEmpty(pathToFile))
             {
-                buttonFile_Click(sender, e); //load a file
-                if (string.IsNullOrEmpty(pathToFile))
-                {
-                    return; //if user cancels file selection, return
-                }
+                buttonFile_Click(sender, e); //loads a file and already runs the checksum on it
+                return;
             }
             if (!File.Exists(pathToFile))
             {
@@ -381,7 +408,6 @@ namespace HashTester
             }
             Console.WriteLine("Checksum pathToFile: " + pathToFile);
             LabelHashEmpty();
-            SetupTimerForUIUpdate();
             GenerateChecksumUI(pathToFile);
         }
 
@@ -448,11 +474,6 @@ namespace HashTester
             }
 
             timerUI.Interval = Settings.UpdateUIms;
-            timerUI.Tick += (s, e) =>
-            {
-                Console.WriteLine("Timer ticked");
-                UpdateUI();
-            };
             timerUI.Start();
         }
 

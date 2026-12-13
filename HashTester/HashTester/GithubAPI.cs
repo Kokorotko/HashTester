@@ -29,10 +29,12 @@ namespace HashTester
             using (HttpClient client = new HttpClient())
             {
                 client.DefaultRequestHeaders.Add("User-Agent", "HashTester"); // GitHub requires a User-Agent
+                client.Timeout = TimeSpan.FromSeconds(10); //Do not wait long when the network is down
 
                 string json = await client.GetStringAsync(url); //get API
                 JObject release = JObject.Parse(json); //convert API
                 string latestRelease = release["tag_name"]?.ToString();
+                if (string.IsNullOrEmpty(latestRelease)) return null; //No tag ==> nothing to compare
                 if (latestRelease[0] == 'v')
                 {
                     latestRelease = latestRelease.Substring(1); //remove the version (v1.0.0 ==> 1.0.0)

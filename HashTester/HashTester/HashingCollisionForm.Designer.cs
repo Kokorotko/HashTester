@@ -65,6 +65,7 @@ namespace HashTester
             this.tableLayoutPanel1.SetColumnSpan(this.hashSelector, 2);
             this.hashSelector.Cursor = System.Windows.Forms.Cursors.Default;
             this.hashSelector.Dock = System.Windows.Forms.DockStyle.Fill;
+            this.hashSelector.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList;
             this.hashSelector.FormattingEnabled = true;
             this.hashSelector.Items.AddRange(new object[] {
             "CRC32",

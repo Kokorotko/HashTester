@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.Data;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace HashTester
@@ -64,6 +65,7 @@ namespace HashTester
             string hash = "";
             OutputHandler outputHandler = new OutputHandler(algorithm);
             if (askForSaltPepper) usingSaltAndPepper = hasher.IsUsingSaltAndPepper(checkBoxUseSalt.Checked, checkBoxUsePepper.Checked, out salt, out pepper, out hashID);
+            if (askForSaltPepper && !usingSaltAndPepper && hasher.LastSaltPepperDialogCancelled) return; //Dialog was cancelled, do not print unsalted hash
             if (usingSaltAndPepper)
             {
                 if (Settings.ShowLog)
@@ -174,6 +176,12 @@ namespace HashTester
                 MessageBox.Show(Languages.Translate(Languages.L.PleaseWritePasswordIntoThePasswordTextbox), Languages.Translate(Languages.L.Warning), MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
+            //Name is saved as name==hashID==algorithm==hash, "==" would break the format and "//" is a comment
+            if (String.IsNullOrWhiteSpace(textBoxName.Text) || textBoxName.Text.Contains("==") || textBoxName.Text.StartsWith("//"))
+            {
+                MessageBox.Show(Languages.Translate(Languages.L.PleaseEnterValidValues), Languages.Translate(Languages.L.Warning), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
             //checkIfThereIsAlreadyUserWithTheSameName            
             if (!saltAndPepper.CheckIfPasswordTesterExists(true)) return;
             Register();
@@ -221,7 +229,7 @@ namespace HashTester
         /// </summary>
         /// <param name="sender"></param>
         /// <param name="e"></param>
-        private void buttonLogin_Click(object sender, EventArgs e)
+        private async void buttonLogin_Click(object sender, EventArgs e)
         {
             if (String.IsNullOrEmpty(textBoxName.Text))
             {
@@ -234,13 +242,21 @@ namespace HashTester
                 return;
             }
             if (!saltAndPepper.CheckIfPasswordTesterExists(true)) return;
-            if (Login(out bool displayMessage))
+            buttonLogin.Enabled = false; //Searching for pepper can take a while
+            try
             {
-                if (displayMessage) MessageBox.Show(Languages.Translate(Languages.L.LoggedInSuccessfully), Languages.Translate(Languages.L.Success), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                if (await Login())
+                {
+                    if (loginDisplayMessage) MessageBox.Show(Languages.Translate(Languages.L.LoggedInSuccessfully), Languages.Translate(Languages.L.Success), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                else
+                {
+                    if (loginDisplayMessage) MessageBox.Show(Languages.Translate(Languages.L.WrongPassword), Languages.Translate(Languages.L.Error), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
             }
-            else
+            finally
             {
-                if (displayMessage) MessageBox.Show(Languages.Translate(Languages.L.WrongPassword), Languages.Translate(Languages.L.Error), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (!IsDisposed) buttonLogin.Enabled = true;
             }
         }
 
@@ -316,7 +332,7 @@ namespace HashTester
             if (MessageBox.Show(Languages.Translate(Languages.L.DoYouReallyWantToDeleteTheEntireDatabase), Languages.Translate(Languages.L.Warning), MessageBoxButtons.YesNo, MessageBoxIcon.Exclamation) == DialogResult.Yes)
             {
                 string path = Path.Combine(Settings.DirectoryToPasswordTester, "nameTable.txt");
-                if (!File.Exists(path)) File.Delete(path);
+                if (File.Exists(path)) File.Delete(path);
                 saltAndPepper.GenerateNameTableFile();
                 MessageBox.Show(Languages.Translate(Languages.L.DatabaseDeletedSuccessfully), Languages.Translate(Languages.L.Success), MessageBoxButtons.OK, MessageBoxIcon.Information);
                 if (Settings.ShowLog)
@@ -381,7 +397,7 @@ namespace HashTester
                     string[] split = line.Split(new string[] { "==" }, StringSplitOptions.RemoveEmptyEntries);
                     if (!String.IsNullOrEmpty(line) && !line.StartsWith("//"))
                     {
-                        if (split[0] == name)
+                        if (split.Length > 0 && split[0] == name)
                         {
                             MessageBox.Show(Languages.Translate(Languages.L.ThisNameIsAlreadyRegistered), Languages.Translate(Languages.L.Warning), MessageBoxButtons.OK, MessageBoxIcon.Warning);
                             if (Settings.ShowLog)
@@ -397,16 +413,38 @@ namespace HashTester
             //Register
             if (!hasher.IsUsingSaltAndPepper(checkBoxUseSalt.Checked, checkBoxUsePepper.Checked, textBoxName.Text, out salt, out pepper, out hashID))
             {
+                if (hasher.LastSaltPepperDialogCancelled) //Cancelled dialog means cancelled registration, not "register without salt"
+                {
+                    if (Settings.ShowLog)
+                    {
+                        listBoxLog.Items.Add(Languages.Translate(Languages.L.InputCancelled));
+                        listBoxLog.TopIndex = listBoxLog.Items.Count - 1;
+                    }
+                    return false;
+                }
                 if (Settings.ShowLog)
                 {
                     listBoxLog.Items.Add(Languages.Translate(Languages.L.NotUsingSaltAndPepper));
                     listBoxLog.TopIndex = listBoxLog.Items.Count - 1;
                 }
-                string tempPath = Path.Combine(Settings.DirectoryExeBase, "HashData", hashID + ".txt");
-                if (File.Exists(tempPath)) File.Delete(tempPath);
                 hashID = "null";
                 usePepper = false;
                 useSalt = false;
+            }
+            else if (String.IsNullOrEmpty(hashID))
+            {
+                //Without hashID the salt/pepper is not saved and the user could never log in, empty hashID would also break the nameTable format
+                hashID = "null";
+                usePepper = false;
+                useSalt = false;
+            }
+            else if (pepper.Length > Hasher.MaxPepperLengthToCheck)
+            {
+                //Login searches the pepper by brute force and would never find such a long one
+                MessageBox.Show(Languages.TranslateOrDefault("PepperTooLongToVerify", "Pepper is too long. Login can verify only pepper up to " + Hasher.MaxPepperLengthToCheck + " characters."), Languages.Translate(Languages.L.Warning), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                string tooLongPath = Path.Combine(Settings.DirectoryToHashData, hashID + ".txt");
+                if (File.Exists(tooLongPath)) File.Delete(tooLongPath);
+                return false;
             }
             passwordHash = hasher.HashSaltPepper(textBoxPassword.Text, useSalt, usePepper, salt, pepper, (Hasher.HashingAlgorithm)hashSelector.SelectedIndex);
             if (Settings.ShowLog)
@@ -435,9 +473,11 @@ namespace HashTester
         /// </summary>
         /// <param name="displayMessage">Returns if the login was succesfull</param>
         /// <returns></returns>
-        private bool Login(out bool displayMessage)
+        private bool loginDisplayMessage; //False when Login has already shown its own message
+
+        private async Task<bool> Login()
         {
-            displayMessage = true;
+            loginDisplayMessage = true;
             bool foundName = false;
             Hasher.HashingAlgorithm usedAlgorithm = Hasher.HashingAlgorithm.MD5;
             string passwordHash = "";
@@ -479,7 +519,7 @@ namespace HashTester
             if (!foundName)
             {
                 MessageBox.Show(Languages.Translate(Languages.L.UsernameNotFoundInDatabase), Languages.Translate(Languages.L.Warning), MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                displayMessage = false;
+                loginDisplayMessage = false;
                 return false;
             }
             if(!string.IsNullOrEmpty(hashID) && hashID != "null")
@@ -490,12 +530,21 @@ namespace HashTester
                     userPassword = salt + userPassword;
                     if (Settings.ShowLog) listBoxLog.Items.Add(Languages.Translate(Languages.L.UsedSalt) + ": " + salt);
                 }
-                if (pepperLength > 0 && hasher.CheckPepper(textBoxPassword.Text, passwordHash, pepperLength, usedAlgorithm, out string pepper))
+                if (pepperLength > Hasher.MaxPepperLengthToCheck)
                 {
-                    if (!string.IsNullOrEmpty(pepper))
+                    MessageBox.Show(Languages.TranslateOrDefault("PepperTooLongToVerify", "Pepper is too long. Login can verify only pepper up to " + Hasher.MaxPepperLengthToCheck + " characters."), Languages.Translate(Languages.L.Warning), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    loginDisplayMessage = false;
+                    return false;
+                }
+                if (pepperLength > 0)
+                {
+                    string passwordWithSalt = userPassword; //Pepper is added after salt and password
+                    string foundPepper = "";
+                    bool pepperFound = await Task.Run(() => hasher.CheckPepper(passwordWithSalt, passwordHash, pepperLength, usedAlgorithm, out foundPepper)); //Brute force, keep it off the UI thread
+                    if (pepperFound && !string.IsNullOrEmpty(foundPepper))
                     {
-                        userPassword += pepper;
-                        if (Settings.ShowLog) listBoxLog.Items.Add(Languages.Translate(Languages.L.UsedPepper) + ": " + pepper);
+                        userPassword += foundPepper;
+                        if (Settings.ShowLog) listBoxLog.Items.Add(Languages.Translate(Languages.L.UsedPepper) + ": " + foundPepper);
                     }
                 }
                 listBoxLog.TopIndex = listBoxLog.Items.Count - 1;
@@ -518,30 +567,59 @@ namespace HashTester
             string path = Path.Combine(Settings.DirectoryToPasswordTester, "nameTable.txt");
             string tempPath = Path.Combine(Path.GetDirectoryName(path), "nameTableTemp.txt");
             bool foundName = false;
-            using (StreamReader reader = new StreamReader(path))
-            using (StreamWriter writer = new StreamWriter(tempPath))
+            string removedHashID = "";
+            List<string> keptLines = new List<string>();
+            foreach (string line in File.ReadAllLines(path))
             {
-                while (!reader.EndOfStream)
+                if (!foundName && !String.IsNullOrEmpty(line) && !line.StartsWith("//"))
                 {
-                    string line = reader.ReadLine();
-                    if (!foundName)
+                    string[] split = line.Split(new string[] { "==" }, StringSplitOptions.RemoveEmptyEntries);
+                    if (split.Length > 0 && split[0] == textBoxName.Text)
                     {
-                        if (!String.IsNullOrEmpty(line) && !line.StartsWith("//"))
-                        {
-                            string[] split = line.Split(new string[] { "==" }, StringSplitOptions.RemoveEmptyEntries);
-                            if (split[0] == textBoxName.Text)
-                            {
-                                foundName = true;
-                            }
-                            else writer.WriteLine(line);
-                        }
+                        foundName = true;
+                        if (split.Length > 1) removedHashID = split[1];
+                        continue; //Only this line is dropped, comments and empty lines stay
                     }
-                    else writer.WriteLine(line); //Write the rest of the file
                 }
+                keptLines.Add(line);
             }
+            if (!foundName) return false; //Leave the file untouched
+            File.WriteAllLines(tempPath, keptLines);
             File.Delete(path);
             File.Move(tempPath, path);
-            return foundName;
+            //Delete salt/pepper file of the removed user, unless somebody else uses the same hashID
+            if (!String.IsNullOrEmpty(removedHashID) && removedHashID != "null" && removedHashID.IndexOfAny(Path.GetInvalidFileNameChars()) < 0)
+            {
+                bool hashIDStillUsed = keptLines.Any(l =>
+                {
+                    if (String.IsNullOrEmpty(l) || l.StartsWith("//")) return false;
+                    string[] sp = l.Split(new string[] { "==" }, StringSplitOptions.RemoveEmptyEntries);
+                    return sp.Length > 1 && sp[1] == removedHashID;
+                });
+                string saltPath = Path.Combine(Settings.DirectoryToHashData, removedHashID + ".txt");
+                if (!hashIDStillUsed && File.Exists(saltPath)) File.Delete(saltPath);
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Removes users that use a hashID from nameTable.txt (used after all hashID files were deleted). Comments and users without hashID stay.
+        /// </summary>
+        private void RemoveUsersWithHashID()
+        {
+            string path = Path.Combine(Settings.DirectoryToPasswordTester, "nameTable.txt");
+            if (!File.Exists(path)) return;
+            List<string> keptLines = new List<string>();
+            foreach (string line in File.ReadAllLines(path))
+            {
+                if (!String.IsNullOrEmpty(line) && !line.StartsWith("//"))
+                {
+                    string[] split = line.Split(new string[] { "==" }, StringSplitOptions.RemoveEmptyEntries);
+                    if (split.Length >= 2 && split[1] != "null") continue;
+                }
+                keptLines.Add(line);
+            }
+            File.WriteAllLines(path, keptLines);
         }
 
         /// <summary>
@@ -560,7 +638,7 @@ namespace HashTester
                     if (!String.IsNullOrEmpty(line) && !line.StartsWith("//"))
                     {
                         string[] split = line.Split(new string[] { "==" }, StringSplitOptions.RemoveEmptyEntries);
-                        allHashID.Add(Languages.Translate(Languages.L.Name) + ": " + split[0] + " hashID: " + split[1]);
+                        if (split.Length >= 2) allHashID.Add(Languages.Translate(Languages.L.Name) + ": " + split[0] + " hashID: " + split[1]); //Skip damaged lines
                     }
                 }
             }
@@ -573,6 +651,7 @@ namespace HashTester
         /// <returns></returns>
         private List<string> ShowIDInfo()
         {
+            if (textBoxHashID.Text.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return new List<string>(); //Not a valid hashID, nothing to show
             string pathNameTable = Path.Combine(Settings.DirectoryToPasswordTester, "nameTable.txt");
             string pathHashID = Path.Combine(Settings.DirectoryToHashData, textBoxHashID.Text + ".txt");
             bool foundIDinNameTable = false;
@@ -588,7 +667,7 @@ namespace HashTester
                         if (!String.IsNullOrEmpty(line) && !line.StartsWith("//")) //Do not read
                         {
                             string[] split = line.Split(new string[] { "==" }, StringSplitOptions.RemoveEmptyEntries);
-                            if (split[1] == textBoxHashID.Text)
+                            if (split.Length >= 4 && split[1] == textBoxHashID.Text)
                             {
                                 foundIDinNameTable = true;
                                 info.Add(Languages.Translate(Languages.L.ThisIdIsAssociatedWithName) + ": " + split[0] + " " + Languages.Translate(Languages.L.AndHash) + ": " + split[3] + " (" + Languages.Translate(Languages.L.HashedWith) + ": " + split[2] + ")");
@@ -641,6 +720,7 @@ namespace HashTester
                 {
                     File.Delete(fileNames[i]);
                 }
+                RemoveUsersWithHashID(); //Their salt/pepper is gone, they could never log in again
                 if (Settings.ShowLog)
                 {
                     listBoxLog.Items.Add(Languages.Translate(Languages.L.AllHashidDeletedSuccessfully));

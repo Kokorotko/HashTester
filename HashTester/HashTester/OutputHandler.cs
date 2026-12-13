@@ -21,7 +21,7 @@ namespace HashTester
 {
     public class OutputHandler
     {
-        Hasher.HashingAlgorithm algorithm;
+        Hasher.HashingAlgorithm? algorithm; //Null for the parameterless constructor (it must not pretend to be MD5)
         Hasher hasher = new Hasher();
 
         /// <summary>
@@ -55,10 +55,10 @@ namespace HashTester
                 //Console.WriteLine("OutputStyleIncludeOriginalString");
                 outputString = originalString + ": " + outputString;
             }
-            if (Settings.OutputStyleIncludeHashAlgorithm)
+            if (Settings.OutputStyleIncludeHashAlgorithm && algorithm.HasValue)
             {
                 //Console.WriteLine("OutputStyleIncludeHashAlgorithm");
-                switch (algorithm)
+                switch (algorithm.Value)
                 {
                     case HashingAlgorithm.MD5: outputString = "(MD5) " + outputString; break;
                     case HashingAlgorithm.SHA1: outputString = "(SHA1) " + outputString; break;
@@ -208,12 +208,8 @@ namespace HashTester
         /// <returns></returns>
         private string ArrayStringToOne(string[] array)
         {
-            string outputString = "";
-            foreach (string s in array)
-            {
-                outputString += s + "\n";
-            }
-            outputString = outputString.TrimEnd('\n');
+            string outputString = string.Join(Environment.NewLine, array); //CRLF, so it is not one line in Notepad
+            outputString = outputString.TrimEnd('\r', '\n');
             return outputString;
         }
     }

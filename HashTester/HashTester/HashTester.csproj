@@ -121,7 +121,7 @@
     <Compile Include="GradualHashing.Designer.cs">
       <DependentUpon>GradualHashing.cs</DependentUpon>
     </Compile>
-    <Compile Include="hasher.cs" />
+    <Compile Include="Hasher.cs" />
     <Compile Include="HashingCollisionForm.cs">
       <SubType>Form</SubType>
     </Compile>

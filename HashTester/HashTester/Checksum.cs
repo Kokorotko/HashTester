@@ -18,8 +18,14 @@ namespace HashTester
     {
         Dictionary<Hasher.HashingAlgorithm, string> outputHash = new Dictionary<Hasher.HashingAlgorithm, string>();
         private int progressBarValue = 0;
+        private readonly object outputLock = new object(); //The tasks write the results while the UI timer reads them
         private CancellationTokenSource cancellationTokenSource = new CancellationTokenSource(); //Token to cancel the operation
         List<Hasher.HashingAlgorithm> hashingAlgorithms = new List<Hasher.HashingAlgorithm>(); //List of all hashing algorithms
+
+        /// <summary>
+        /// True if Hasher failed for at least one algorithm (its text "error" is never shown as a hash)
+        /// </summary>
+        public bool AnyFailed { get; private set; }
 
         public int ProgressBarValue
         {
@@ -46,8 +52,12 @@ namespace HashTester
         /// </summary>
         private void ResetOutputValues()
         {
-            outputHash.Clear();
-            ProgressBarValue = 0;
+            lock (outputLock)
+            {
+                outputHash.Clear();
+                ProgressBarValue = 0;
+                AnyFailed = false;
+            }
             cancellationTokenSource = new CancellationTokenSource();
         }
 
@@ -66,8 +76,11 @@ namespace HashTester
         /// <param name="progressBarValue">Progress value for progress bar</param>
         public void ReturnHashValues(out Dictionary<Hasher.HashingAlgorithm, string> outputHash, out int progressBarValue)
         {
-            outputHash = this.outputHash;
-            progressBarValue = this.ProgressBarValue;
+            lock (outputLock)
+            {
+                outputHash = new Dictionary<Hasher.HashingAlgorithm, string>(this.outputHash); //Copy, the tasks keep writing into the original
+                progressBarValue = this.ProgressBarValue;
+            }
         }
 
         /// <summary>
@@ -160,10 +173,15 @@ namespace HashTester
             return Task.Run(() =>
             {
                 Console.WriteLine("Thread " + index + " working");
-                string hash = Hasher.FileChecksum(filename, (Hasher.HashingAlgorithm)index, token.Token);
-                outputHash.Add((Hasher.HashingAlgorithm)index, hash);
+                string hash = Hasher.FileChecksum(filename, hashingAlgorithms[index], token.Token);
+                lock (outputLock)
+                {
+                    //Hasher returns a text instead of a hash when it is cancelled or fails, that is not a hash
+                    if (hash == "error") AnyFailed = true;
+                    if (hash != "cancelled" && hash != "error") outputHash[hashingAlgorithms[index]] = hash;
+                    ProgressBarValue += (int)(100 / numberOfSelected);
+                }
                 Console.WriteLine("Thread " + index + " stopped working");
-                ProgressBarValue += (int)(100 / numberOfSelected);
             });
         }
 
@@ -177,7 +195,7 @@ namespace HashTester
         public bool CheckCheckSumFromFile(string hash, string filename)
         {
             string temp = Hasher.FileChecksum(filename, hashingAlgorithms.First(), cancellationTokenSource.Token);
-            return (string.Compare(hash, temp) != 0);
+            return (string.Compare(hash.ToLower(), temp.ToLower().Trim(' ')) == 0);
         }
     }
 }

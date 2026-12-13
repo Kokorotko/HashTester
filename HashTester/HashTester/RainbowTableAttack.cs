@@ -26,6 +26,8 @@ namespace HashTester
         private Stopwatch stopwatch = new Stopwatch();
         private bool ranOutOfAttempts =  false;
         private bool ranOutOfTime = false;
+        CancellationTokenSource abortToken = new CancellationTokenSource(); //Token to cancel the operation
+        private Hasher hasher = new Hasher(); //Hashes lines of a plain-text wordlist
 
         #region GetAndSet
         public CancellationTokenSource CancellationTokenSource { get; private set; }
@@ -72,7 +74,7 @@ namespace HashTester
         /// </summary>
         public void Abort()
         {
-            CancellationTokenSource.Cancel();
+            abortToken.Cancel();
         }
 
         /// <summary>
@@ -132,8 +134,8 @@ namespace HashTester
                         {
                             Console.WriteLine("Found Match");
                             FoundPasswordBool = true;
-                            FoundPassword = inputFileIsInPlainText ? fullLine : fullLine.Split('=')[0];
-                            FoundPasswordAtLine = linesProcessed - 1; //-1 because the first one is algorithm
+                            FoundPassword = inputFileIsInPlainText ? fullLine : fullLine.Substring(0, fullLine.LastIndexOf('=')); //The password may contain '=', the hash does not
+                            FoundPasswordAtLine = inputFileIsInPlainText ? linesProcessed : linesProcessed - 1; //-1 because the first line of a rainbow table is the algorithm
                             break;
                         }
                     }
@@ -164,10 +166,20 @@ namespace HashTester
             ref long linesProcessed)
         {
             if (string.IsNullOrWhiteSpace(line)) return false;
-            string hashedLine = inputFileIsInPlainText ? line : line.Split('=')[1];
+            string hashedLine;
+            if (inputFileIsInPlainText)
+            {
+                hashedLine = hasher.Hash(line, desiredAlgorithm); //Plain text needs to be hashed first
+            }
+            else
+            {
+                int separatorIndex = line.LastIndexOf('='); //The password may contain '=', the hash does not
+                if (separatorIndex < 0) return false; //Not a "password=hash" line
+                hashedLine = line.Substring(separatorIndex + 1).Trim();
+            }
             Interlocked.Increment(ref linesProcessed);
             //Console.WriteLine(hashedLine +  " == " +  userInputHash);
-            return hashedLine == userInputHash;
+            return string.Equals(hashedLine, userInputHash, StringComparison.OrdinalIgnoreCase);
         }        
 
 
@@ -314,12 +326,12 @@ namespace HashTester
             RanOutOfTime = false;
             RanOutOfAttempts = false;
             Attempts = 0;
-            CancellationTokenSource = new CancellationTokenSource();
             logOutput = new ConcurrentBag<string>();
             FoundPassword = "";
             FoundPasswordAtLine = -1;
             FoundPasswordBool = false;
             linesProcessed = 0;
+            abortToken = new CancellationTokenSource();
         }
 
         //Public
@@ -339,8 +351,8 @@ namespace HashTester
             try
             {
                 ResetValues();
+                userInputHash = (userInputHash ?? "").Trim();
                 stopwatch.Restart();
-                CancellationTokenSource token = new CancellationTokenSource();
                 //First Line
                 string firstLine = "";
                 long tempTotalLinesInFile = 0;
@@ -357,7 +369,7 @@ namespace HashTester
                 if (String.IsNullOrEmpty(firstLine)) return false;
                 //Console.WriteLine("First line Detected");
                 GetFileAlgorithm(firstLine, out bool inputFileIsInPlainText, out bool continueTheAttack, out Hasher.HashingAlgorithm fileAlgorithm);
-                if (fileAlgorithm != userAlgorithm)
+                if (!inputFileIsInPlainText && fileAlgorithm != userAlgorithm) //A plain-text file has no algorithm, it is hashed with the selected one
                 {
                     WrongAlgorithms(fileAlgorithm.ToString(), userAlgorithm.ToString());
                     //Console.WriteLine("Wrong algorithm");
@@ -384,13 +396,13 @@ namespace HashTester
 
                 Task task = Task.Run(async () =>
                 {
-                    if(!await SingleThreadRainbowTableAttack(userInputHash, fileAlgorithm, userAlgorithm, fileName, inputFileIsInPlainText, token, timeToStopAttack, maxAttempts))
+                    if(!await SingleThreadRainbowTableAttack(userInputHash, fileAlgorithm, userAlgorithm, fileName, inputFileIsInPlainText, abortToken, timeToStopAttack, maxAttempts))
                     {
-                        token.Cancel();
+                        abortToken.Cancel();
                     }
                 });
                 await task;
-                if (token.IsCancellationRequested)
+                if (abortToken.IsCancellationRequested)
                 {
                     Console.WriteLine("Cancellation token");
                     stopwatch.Stop();
@@ -422,7 +434,7 @@ namespace HashTester
         /// <returns></returns>
         public bool CancelTokenActive()
         {
-            if (CancellationTokenSource.IsCancellationRequested) return true;
+            if (abortToken.IsCancellationRequested) return true;
             else return false;
         }
 

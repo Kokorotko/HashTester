@@ -174,6 +174,7 @@ namespace HashTester
             this.hashSelector.Cursor = System.Windows.Forms.Cursors.Default;
             this.hashSelector.Dock = System.Windows.Forms.DockStyle.Fill;
             this.hashSelector.Font = new System.Drawing.Font("Microsoft Sans Serif", 19.8F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(238)));
+            this.hashSelector.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList;
             this.hashSelector.FormattingEnabled = true;
             this.hashSelector.Items.AddRange(new object[] {
             "MD5",

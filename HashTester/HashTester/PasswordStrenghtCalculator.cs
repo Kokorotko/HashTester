@@ -13,6 +13,8 @@ namespace HashTester
 {
     public static class PasswordStrenghtCalculator
     {
+        public const int MaxPasswordLenght = 1000; //The limit shown to the user
+
         /// <summary>
         /// Calculates how long it would take to Brute force a password
         /// </summary>
@@ -24,6 +26,13 @@ namespace HashTester
         /// <returns></returns>
         public static BigInteger Calculator(int passwordLenght, int numberOfChars, BigInteger donePerSec, out BigInteger speed, out bool overflowed)
         {
+            if (donePerSec <= 0 || passwordLenght > MaxPasswordLenght) //Division by zero / huge BigInteger power
+            {
+                speed = 0;
+                overflowed = true; //Same handling as a failed calculation
+                MessageBox.Show(Languages.Translate(Languages.L.PleaseEnterValidValues), Languages.Translate(Languages.L.Error), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return 0;
+            }
             overflowed = !TryPower(numberOfChars, passwordLenght, out BigInteger number);
             if (overflowed)
             {

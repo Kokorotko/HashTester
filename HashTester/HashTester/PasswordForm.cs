@@ -13,6 +13,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using Timer = System.Windows.Forms.Timer;
 using System.Numerics;
+using System.Diagnostics;
 
 namespace HashTester
 {
@@ -57,6 +58,7 @@ namespace HashTester
             RockYouRadioButtonsCheck();
             #region Languages
             this.Name = Languages.Translate(Languages.L.PasswordTester);
+            this.Text = Languages.Translate(Languages.L.PasswordTester); //Window title (Name is not shown)
             labelAlgorithm.Text = Languages.Translate(Languages.L.Algorithm);
             labelProgressBar.Text = Languages.Translate(Languages.L.ProgressBar);
             buttonCancel.Text = Languages.Translate(Languages.L.AbortTheProcess);
@@ -103,7 +105,19 @@ namespace HashTester
             checkBoxDigits.Text = Languages.Translate(Languages.L.Digits) + " (10)";
             checkBoxSpecialChars.Text = Languages.Translate(Languages.L.Specials) + " (33)";
             #endregion
+            hashSelector.DropDownStyle = ComboBoxStyle.DropDownList; //The user can only pick an algorithm, not type one
             hashSelector.SelectedIndex = 0;
+            //Rainbow table: one of the two has to be selected, otherwise the input would be taken as a hash
+            if (!radioButtonRegularRainbowTable.Checked && !radioButtonHashedRainbowTable.Checked) radioButtonRegularRainbowTable.Checked = true;
+            //The Designer connects this handler to EnabledChanged (it fires when the UI is turned off/on), the right event is CheckedChanged
+            radioButtonBruteForceHashed.EnabledChanged -= radioButton6_EnabledChanged;
+            radioButtonBruteForceHashed.CheckedChanged -= radioButton6_EnabledChanged;
+            radioButtonBruteForceHashed.CheckedChanged += radioButton6_EnabledChanged;
+            //Timers: the handlers are added once, not at every click
+            timerDictionary.Tick += UpdateUIPassword;
+            timerRainbowTableGen.Tick += UpdateUIRainbowTable;
+            timerRainbowTableAttack.Tick += (s, args) => UpdateTheUIRainbowTableAttack();
+            timerBruteForce.Tick += UpdateTheUIBruteForceAttack;
             if (!FindIfTXTIsPresent("_wordlistInfo")) GenerateInfoTXT();
         }
 
@@ -119,6 +133,11 @@ namespace HashTester
             if (FindIfTXTIsPresent("rockyou")) radioButtonRockYouFull.Enabled = true;
             if (FindIfTXTIsPresent("rockyouShort")) radioButtonRockYouShort.Enabled = true;
             if (FindIfTXTIsPresent("rockyouVeryShort")) radioButtonRockYouFullShortShort.Enabled = true;
+            //The user's choice stays (also a custom file), it is only changed when the chosen file does not exist
+            if (radioButtonRockYouFull.Checked && radioButtonRockYouFull.Enabled) return;
+            if (radioButtonRockYouShort.Checked && radioButtonRockYouShort.Enabled) return;
+            if (radioButtonRockYouFullShortShort.Checked && radioButtonRockYouFullShortShort.Enabled) return;
+            if (radioButtonRockyouCustom.Checked) return;
             //checked
             if (radioButtonRockYouFull.Enabled) radioButtonRockYouFull.Checked = true;
             else if (radioButtonRockYouShort.Enabled) radioButtonRockYouShort.Checked = true;
@@ -133,7 +152,7 @@ namespace HashTester
         /// <returns></returns>
         private bool FindIfTXTIsPresent(string name)
         {
-            return File.Exists(Settings.DirectoryPathToWordlists + "\\" + name + ".txt");
+            return File.Exists(Path.Combine(Settings.DirectoryPathToWordlists, name + ".txt"));
         }
 
         /// <summary>
@@ -141,9 +160,16 @@ namespace HashTester
         /// </summary>
         private void GenerateInfoTXT()
         {
-            string s =Languages.Translate(Languages.L.RockyouHasOver14MilPasswordsYouCanDownloadItFromHere) +": " + "https://github.com/brannondorsey/naive-hashcat/releases/download/data/rockyou.txt \r\nRockYouShort 1mil.\r\nRockYouVeryShort 5k\r\n" + Languages.Translate(Languages.L.IfYouWantToAddMoreOrSomethingDifferentYouCanJustMakeSureTheFormatIsTheSame) + Languages.Translate(Languages.L.PleaseDontNameAnyFilesInThisDirectoryTempOrInputsplitTheyWillBeDeleted);
+            string s = Languages.Translate(Languages.L.RockyouHasOver14MilPasswordsYouCanDownloadItFromHere) + ": " + "https://github.com/brannondorsey/naive-hashcat/releases/download/data/rockyou.txt \r\nRockYouShort 1mil.\r\nRockYouVeryShort 5k\r\n" + Languages.Translate(Languages.L.IfYouWantToAddMoreOrSomethingDifferentYouCanJustMakeSureTheFormatIsTheSame) + Languages.Translate(Languages.L.PleaseDontNameAnyFilesInThisDirectoryTempOrInputsplitTheyWillBeDeleted);
             string path = Path.Combine(Settings.DirectoryPathToWordlists, "_wordlistInfo.txt");
-            File.WriteAllText(path, s);
+            try
+            {
+                File.WriteAllText(path, s);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("Could not create _wordlistInfo.txt: " + ex.Message); //Only an info file, the form works without it
+            }
         }
 
         /// <summary>
@@ -197,13 +223,21 @@ namespace HashTester
                 labelStatAttempts.Text = Languages.Translate(Languages.L.CurrentlyWorkingOnLine) + ": " + dictionaryAttack.CurrentLine.ToString("#,0");
                 //progress
                 progressBar1.Value = dictionaryAttack.Progress;
-                //log
-                foreach (string temp in dictionaryAttack.LogOutput)
+                //log (the worker writes into the list too, so it is copied and cleared under the same lock)
+                List<string> newLogLines;
+                lock (dictionaryAttack.LogOutput)
                 {
-                    listBoxLog.Items.Add(temp);
+                    newLogLines = new List<string>(dictionaryAttack.LogOutput);
+                    dictionaryAttack.LogOutput.Clear();
                 }
-                listBoxLog.TopIndex = listBoxLog.Items.Count - 1;
-                dictionaryAttack.LogOutput.Clear();
+                if (Settings.ShowLog && newLogLines.Count > 0)
+                {
+                    foreach (string temp in newLogLines)
+                    {
+                        listBoxLog.Items.Add(temp);
+                    }
+                    listBoxLog.TopIndex = listBoxLog.Items.Count - 1;
+                }
             }
             catch (Exception ex)
             {
@@ -220,24 +254,33 @@ namespace HashTester
         private async void buttonCheckPassword_Click(object sender, EventArgs e)
         {
             string pathToFile = "";
+            string messageBoxAnswer = "";
+            bool continueToChecker = true;
+            //Empty lines are not passwords. A hash is compared without spaces around it
+            string[] passwords = textBoxDictionary.Lines
+                .Select(line => radioButtonRegularDictionary.Checked ? line : line.Trim())
+                .Where(line => radioButtonRegularDictionary.Checked ? !string.IsNullOrEmpty(line) : !string.IsNullOrWhiteSpace(line))
+                .ToArray();
+            if (passwords.Length == 0)
+            {
+                MessageBox.Show(Languages.Translate(Languages.L.PleaseEnterValidValues), Languages.Translate(Languages.L.Warning), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
             taskCurrentlyWorking = true;
             currentTaskType = TaskType.DictionaryAttack;
             TurnOffUI();
-            string messageBoxAnswer = "";
-            bool continueToChecker = true;
-            string[] passwords = textBoxDictionary.Lines;           
             //Decider of what txt to use
             if (radioButtonRockYouFull.Checked)
             {
-                pathToFile = Settings.DirectoryPathToWordlists + "\\" + "rockyou.txt";
+                pathToFile = Path.Combine(Settings.DirectoryPathToWordlists, "rockyou.txt");
             }
             else if (radioButtonRockYouShort.Checked)
             {
-                pathToFile = Settings.DirectoryPathToWordlists + "\\" + "rockyouShort.txt";
+                pathToFile = Path.Combine(Settings.DirectoryPathToWordlists, "rockyouShort.txt");
             }
             else if (radioButtonRockYouFullShortShort.Checked)
             {
-                pathToFile = Settings.DirectoryPathToWordlists + "\\" + "rockyouVeryShort.txt";
+                pathToFile = Path.Combine(Settings.DirectoryPathToWordlists, "rockyouVeryShort.txt");
             }
             else
             {
@@ -245,7 +288,7 @@ namespace HashTester
                 {
                     openFileDialog.InitialDirectory = Settings.DirectoryPathToWordlists;
                     if (openFileDialog.ShowDialog() == DialogResult.OK)
-                    {                        
+                    {
                         pathToFile = openFileDialog.FileName; //Own txt
                         if (Settings.ShowLog)
                         {
@@ -266,8 +309,8 @@ namespace HashTester
             }
             if (continueToChecker)
             {
+                passwordCheckLinesProcessedLastUpdate = 0; //Counters of the previous run
                 timerDictionary.Interval = Settings.UpdateUIms;
-                timerDictionary.Tick += UpdateUIPassword;
                 timerDictionary.Start();
                 if (radioButtonRegularDictionary.Checked)
                 {
@@ -278,17 +321,13 @@ namespace HashTester
                     await Task.Run(() => { dictionaryAttack.MultiplePasswordBreaker(pathToFile, passwords, dictionaryAlgorithm); });
                 }
                 timerDictionary.Stop();
-                timerDictionary.Dispose();
                 UpdateUIPassword(sender, e);
                 progressBar1.Value = 100;
                 if (dictionaryAttack.UserAbandoned)
                 {
-                    if (Settings.ShowLog)
-                    {
-                        listBoxLog.Items.Add(Languages.Translate(Languages.L.TheUserHasAbortedTheProcess));
-                        listBoxLog.TopIndex = listBoxLog.Items.Count - 1;
-                    }
-                    MessageBox.Show(Languages.Translate(Languages.L.TheProcessHasBeenAbandoned), Languages.Translate(Languages.L.Aborted), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    ReportAbort();
+                    taskCurrentlyWorking = false;
+                    currentTaskType = TaskType.None;
                     TurnOnUI();
                     return; //cancels
                 }
@@ -308,7 +347,7 @@ namespace HashTester
                     }
                     else
                     {
-                        string temp = Languages.Translate(Languages.L.Password) + "' " + passwords[i] + "' " + Languages.Translate(Languages.L.HasNotBeenFoundInWordlistGoodJob) + Environment.NewLine;
+                        string temp = Languages.Translate(Languages.L.Password) + " '" + passwords[i] + "' " + Languages.Translate(Languages.L.HasNotBeenFoundInWordlistGoodJob) + Environment.NewLine;
                         messageBoxAnswer += temp;
                         if (Settings.ShowLog)
                         {
@@ -333,15 +372,15 @@ namespace HashTester
         {
             if (radioButtonRegularBruteForce.Checked)
             {
-                numericUpDownLenght.Value = textBoxBruteForce.Text.Length;
+                numericUpDownLenght.Value = Math.Min(textBoxBruteForce.Text.Length, (int)numericUpDownLenght.Maximum); //A longer password would throw
                 checkBoxUnknownLenghtBruteForce.Checked = false;
             }
-            else if (radioButtonBruteForceHashed.Checked)
-            {
-                checkBoxUnknownLenghtBruteForce.Checked = true;
-            }
+            //Hashed: the length of the typed hash says nothing about the password, the length chosen by the user stays
         }
 
+        /// <summary>
+        /// Hashed brute force was selected (connected to CheckedChanged in Load): the length is unknown until the user sets one
+        /// </summary>
         private void radioButton6_EnabledChanged(object sender, EventArgs e)
         {
             if (radioButtonBruteForceHashed.Checked)
@@ -356,7 +395,7 @@ namespace HashTester
             if (radioButtonRegularBruteForce.Checked)
             {
                 checkBoxUnknownLenghtBruteForce.Checked = false;
-                numericUpDownLenght.Value = textBoxBruteForce.Text.Length;
+                numericUpDownLenght.Value = Math.Min(textBoxBruteForce.Text.Length, (int)numericUpDownLenght.Maximum); //A longer password would throw
             }
         }
 
@@ -385,19 +424,33 @@ namespace HashTester
         /// <param name="e"></param>
         private void hashSelectorRainbowTable_SelectedIndexChanged(object sender, EventArgs e)
         {
+            //algorithms were seperated before, now its one selector
             rainbowTableAlgorithm = (Hasher.HashingAlgorithm)hashSelector.SelectedIndex;
+            bruteForceAlgorithm = (Hasher.HashingAlgorithm)hashSelector.SelectedIndex;
+            dictionaryAlgorithm = (Hasher.HashingAlgorithm)hashSelector.SelectedIndex;
         }
 
         /// <summary>
         /// Deletes any temporary files
         /// </summary>
-        /// <param name="nameOfFilesToClear"></param>
-        private void FilesCleanUp(string nameOfFilesToClear)
+        /// <param name="fileNameToBeCleared"></param>
+        private void FilesCleanUp(string fileNameToBeCleared)
         {
             string[] files = Directory.GetFiles(Settings.DirectoryPathToWordlists);
             foreach (string file in files)
             {
-                if (file.Contains(nameOfFilesToClear)) File.Delete(file);
+                if (Path.GetFileName(file) == fileNameToBeCleared)
+                {
+                    Debug.WriteLine("Temp file deleted: " + Path.GetFileName(file));
+                    try
+                    {
+                        File.Delete(file);
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine("FilesCleanUp error: " + ex.Message);
+                    }
+                }
             }
         }
 
@@ -414,6 +467,7 @@ namespace HashTester
             }
             else
             {
+                checkBoxUnknownLenghtBruteForce.Checked = false; //A chosen length means the length is known
                 checkBoxUnknownLenghtBruteForce.Enabled = false;
             }
         }
@@ -437,15 +491,21 @@ namespace HashTester
                 if (checkBoxCrackDigit.Checked) numberOfChars += 10;
                 if (checkBoxCrackSpecial.Checked) numberOfChars += 33;
 
+                if (numberOfChars == 0) //Nothing selected = nothing to count
+                {
+                    MessageBox.Show(Languages.Translate(Languages.L.PleaseEnterValidValues), Languages.Translate(Languages.L.Warning), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+
                 int passwordLenght;
                 if (!int.TryParse(textBoxCrackLenght.Text, out passwordLenght)) passwordLenght = textBoxCrackLenght.Text.Length;
-                if (passwordLenght <= 0)
+                if (passwordLenght <= 0 || passwordLenght > PasswordStrenghtCalculator.MaxPasswordLenght) //The limit is the one from the message
                 {
                     MessageBox.Show(Languages.Translate(Languages.L.PleaseEnterANonzeroIntegerUpTo1000OrAPasswordInNumberOfCharactersPassword));
                     return;
                 }
                 BigInteger speed = 0;
-                if (!BigInteger.TryParse(textBoxCrackSpeed.Text, out speed))
+                if (!BigInteger.TryParse(textBoxCrackSpeed.Text, out speed) || speed <= 0) //Zero or negative speed would divide by zero
                 {
                     MessageBox.Show(Languages.Translate(Languages.L.PleaseEnterANonzeroIntegerUpTo2BillionInNumberOfAttemptsS));
                     return;
@@ -465,12 +525,12 @@ namespace HashTester
                 }
                 else
                 {
+                    //The calculator has already shown the error message, the log gets the same text
                     if (Settings.ShowLog)
                     {
-                        listBoxLog.Items.Add(Languages.Translate(Languages.L.MaximumAttempts));
+                        listBoxLog.Items.Add(Languages.Translate(Languages.L.CountingErrorOccurredWeRecommendChoosingSmallerNumbers));
                         listBoxLog.TopIndex = listBoxLog.Items.Count - 1;
                     }
-                    MessageBox.Show(Languages.Translate(Languages.L.MaximumAttempts));
                 }
             }
             catch (Exception ex)
@@ -483,7 +543,7 @@ namespace HashTester
                 }
                 MessageBox.Show(s, Languages.Translate(Languages.L.Error), MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
-         }
+        }
         #endregion
 
         #region Rainbow Table
@@ -499,13 +559,12 @@ namespace HashTester
         {
             taskCurrentlyWorking = true;
             currentTaskType = TaskType.RainbowTableGenerator;
-            TurnOffUI();        
+            TurnOffUI();
             OpenFileDialog openFileDialog = new OpenFileDialog();
             openFileDialog.InitialDirectory = Settings.DirectoryPathToWordlists;
-            //Timer
+            //Timer (started only when the work starts)
+            numberOfAttemptsInLastUpdateRainbowTable = 0;
             timerRainbowTableGen.Interval = Settings.UpdateUIms;
-            timerRainbowTableGen.Tick += UpdateUIRainbowTable;
-            timerRainbowTableGen.Enabled = true;
             if (openFileDialog.ShowDialog() == DialogResult.OK)
             {
                 SaveFileDialog saveFileDialog = new SaveFileDialog();
@@ -514,7 +573,7 @@ namespace HashTester
                 saveFileDialog.Filter = "Text files (*.txt)|*.txt"; // Only allow .txt files
 
                 if (saveFileDialog.ShowDialog() == DialogResult.OK)
-                {                    
+                {
                     timerRainbowTableGen.Start();
                     //MultiThread
                     if (checkBoxPerformanceMode.Checked && FormManagement.UseMultiThread())
@@ -531,7 +590,7 @@ namespace HashTester
                         {
                             output = rainbowTable.GenerateRainbowTableMultiThread(numberOfThreadsToUse, openFileDialog.FileName, saveFileDialog.FileName, rainbowTableAlgorithm).Result;
                         });
-                        
+
                         if (output)
                         {
                             timerRainbowTableGen.Stop();
@@ -545,7 +604,8 @@ namespace HashTester
                         else
                         {
                             timerRainbowTableGen.Stop();
-                            if (!userAbortedTheProcess)
+                            if (userAbortedTheProcess) ReportAbort();
+                            else
                             {
                                 string s = Languages.Translate(Languages.L.ProgramCouldNotGenerateTheRainbowTableAbbandoningProcess);
                                 if (Settings.ShowLog)
@@ -579,7 +639,8 @@ namespace HashTester
                         else
                         {
                             timerRainbowTableGen.Stop();
-                            if (!userAbortedTheProcess)
+                            if (userAbortedTheProcess) ReportAbort();
+                            else
                             {
                                 string s = Languages.Translate(Languages.L.ProgramCouldNotGenerateTheRainbowTableAbbandoningProcess);
                                 if (Settings.ShowLog)
@@ -590,6 +651,16 @@ namespace HashTester
                                 MessageBox.Show(s);
                             }
                         }
+                    }
+                }
+                else //The save dialog was cancelled, the same as cancelling the open dialog
+                {
+                    timerRainbowTableGen.Stop();
+                    MessageBox.Show(Languages.Translate(Languages.L.RainbowTableGeneratorAbandoned));
+                    if (Settings.ShowLog)
+                    {
+                        listBoxLog.Items.Add(Languages.Translate(Languages.L.RainbowTableGeneratorAbandoned));
+                        listBoxLog.TopIndex = listBoxLog.Items.Count - 1;
                     }
                 }
             }
@@ -603,6 +674,7 @@ namespace HashTester
                     listBoxLog.TopIndex = listBoxLog.Items.Count - 1;
                 }
             }
+            timerRainbowTableGen.Stop(); //Every way out of the method ends with a stopped timer
             TurnOnUI();
             FilesCleanUp("InputSplit");
             FilesCleanUp("Temp");
@@ -622,16 +694,16 @@ namespace HashTester
             try
             {
                 if (rainbowTable.Stopwatch != null)
-                {                    
+                {
                     if (rainbowTable.Stopwatch.ElapsedMilliseconds > 0 && rainbowTable.LinesProcessed > 0 && rainbowTable.AllLinesInInputFile > 0)
-                    {                        
+                    {
                         double speed = (rainbowTable.LinesProcessed - numberOfAttemptsInLastUpdateRainbowTable) / (Settings.UpdateUIms / 1000.0);
                         int progress = (int)((double)rainbowTable.LinesProcessed / rainbowTable.AllLinesInInputFile * 100);
                         numberOfAttemptsInLastUpdateRainbowTable = rainbowTable.LinesProcessed;
                         labelStatTimer.Text = Languages.Translate(Languages.L.Timer) + ": " + rainbowTable.Stopwatch.ElapsedMilliseconds / 1000 + "." + rainbowTable.Stopwatch.ElapsedMilliseconds % 1000;
                         double averageSpeed = Math.Floor(rainbowTable.LinesProcessed / (rainbowTable.Stopwatch.ElapsedMilliseconds / 1000.0));
-                        labelStatSpeed.Text = Languages.Translate(Languages.L.AverageSpeed) + " /s: " + averageSpeed;
-                        labelStatCurrentSpeed.Text = Languages.Translate(Languages.L.CurrentSpeed) + " /s: " + speed.ToString();
+                        labelStatSpeed.Text = Languages.Translate(Languages.L.AverageSpeedS) + ": " + averageSpeed.ToString("#,0");
+                        labelStatCurrentSpeed.Text = Languages.Translate(Languages.L.CurrentSpeedS) + ": " + speed.ToString("#,0");
                         progressBar1.Value = Math.Min(100, progress);
                         //Refresh - The Labels dont update for some reason
                         labelStatTimer.Refresh();
@@ -666,14 +738,15 @@ namespace HashTester
         {
             try
             {
+                RainbowAttacknumberOfLinesInLastUpdate = 0; //Counter of the previous run
                 timerRainbowTableAttack.Interval = Settings.UpdateUIms;
-                timerRainbowTableAttack.Tick += (s, args) => UpdateTheUIRainbowTableAttack();
                 TurnOffUI();
                 taskCurrentlyWorking = true;
                 currentTaskType = TaskType.RainbowTableAttack;
                 string originalInput = textBoxRainbowTable.Text;
-                if (radioButtonRegularRainbowTable.Checked) originalInput = hasher.Hash(originalInput, rainbowTableAlgorithm);                    
-                OpenFileDialog openFileDialog = new OpenFileDialog { InitialDirectory = Settings.DirectoryPathToWordlists };               
+                if (radioButtonRegularRainbowTable.Checked) originalInput = hasher.Hash(originalInput, rainbowTableAlgorithm);
+                else originalInput = originalInput.Trim().ToLowerInvariant(); //The hash is lowercase hex
+                OpenFileDialog openFileDialog = new OpenFileDialog { InitialDirectory = Settings.DirectoryPathToWordlists };
                 rainbowTableAttack.UseStopTimer = numericUpDownStopTimer.Value != 0;
                 DialogResult dialogResult = openFileDialog.ShowDialog();
                 if (dialogResult == DialogResult.OK)
@@ -682,7 +755,7 @@ namespace HashTester
                     bool noErrorsFound = await rainbowTableAttack.PerformRainbowAttack(openFileDialog.FileName, originalInput, rainbowTableAlgorithm, (long)numericUpDownStopTimer.Value, (long)numericUpDownMaxAttempts.Value);
                     if (noErrorsFound)
                     {
-                        if (Settings.ShowLog) listBoxLog.Items.Add("-----------------------------------------------");                           
+                        if (Settings.ShowLog) listBoxLog.Items.Add("-----------------------------------------------");
                         if (rainbowTableAttack.FoundPasswordBool)
                         {
                             string foundPassword = rainbowTableAttack.FoundPassword;
@@ -693,8 +766,8 @@ namespace HashTester
                                     Languages.Translate(Languages.L.OriginalPasswordHash) + ": " + originalInput + "\n" +
                                     Languages.Translate(Languages.L.FoundPasswordAtLine) + ": " + foundAtLine + "\n" +
                                     Languages.Translate(Languages.L.FoundPasswordHash) + ": " + foundPasswordHash + "\n" +
-                                    Languages.Translate(Languages.L.FoundPasswordInUtf8) + ": " + foundPassword + "\n" +
-                                    Languages.Translate(Languages.L.FoundPasswordInHex) + ": " + ConvertToHexBasedOnUser(foundPassword);
+                                    Languages.Translate(Languages.L.FoundPasswordInUtf8) + ": " + foundPassword;
+                            if (checkBoxHexOutputBruteForce.Checked) message += "\n" + Languages.Translate(Languages.L.FoundPasswordInHex) + ": " + ConvertToHexBasedOnUser(foundPassword);
                             if (Settings.ShowLog)
                             {
                                 listBoxLog.Items.Add(Languages.Translate(Languages.L.PasswordFoundWithRainbowTableAttack));
@@ -702,21 +775,16 @@ namespace HashTester
                                 listBoxLog.Items.Add(Languages.Translate(Languages.L.FoundPasswordHash) + ": " + originalInput);
                                 listBoxLog.Items.Add(Languages.Translate(Languages.L.FoundPasswordAtLine) + ": " + foundAtLine);
                                 listBoxLog.Items.Add(Languages.Translate(Languages.L.FoundPasswordInUtf8) + ": " + foundPassword);
-                                listBoxLog.Items.Add(Languages.Translate(Languages.L.FoundPasswordInHex) + ": " + ConvertToHexBasedOnUser(foundPassword));
+                                if (checkBoxHexOutputBruteForce.Checked) listBoxLog.Items.Add(Languages.Translate(Languages.L.FoundPasswordInHex) + ": " + ConvertToHexBasedOnUser(foundPassword));
                                 listBoxLog.TopIndex = listBoxLog.Items.Count - 1;
                             }
-                            if (timerRainbowTableAttack != null) timerRainbowTableAttack.Stop();                                
-                            PasswordFoundMessageBox(message, originalInput, foundPassword);
+                            if (timerRainbowTableAttack != null) timerRainbowTableAttack.Stop();
+                            PasswordFoundMessageBox(message, originalInput, foundPassword, rainbowTableAlgorithm);
                         }
                         //abort
-                        else if (rainbowTableAttack.CancelTokenActive())
+                        else if (userAbortedTheProcess || rainbowTableAttack.CancelTokenActive())
                         {
-                            MessageBox.Show(Languages.Translate(Languages.L.TheProcessHasBeenAbandoned), Languages.Translate(Languages.L.Aborted), MessageBoxButtons.OK, MessageBoxIcon.Information);
-                            if (Settings.ShowLog)
-                            {
-                                listBoxLog.Items.Add(Languages.Translate(Languages.L.TheUserHasAbortedTheProcess));
-                                listBoxLog.TopIndex = listBoxLog.Items.Count - 1;
-                            }
+                            ReportAbort();
                             if (timerRainbowTableAttack != null) timerRainbowTableAttack.Stop();
                         }
                         //ran out of time
@@ -753,14 +821,19 @@ namespace HashTester
                             if (timerRainbowTableAttack != null) timerRainbowTableAttack.Stop();
                         }
                     }
-                    //failed
+                    //failed (an aborted attack also ends here)
                     else
                     {
-                        MessageBox.Show(Languages.Translate(Languages.L.CouldNotRunTheDictionaryAttack), Languages.Translate(Languages.L.Warning), MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                        if (Settings.ShowLog)
+                        if (userAbortedTheProcess) ReportAbort();
+                        else
                         {
-                            listBoxLog.Items.Add(Languages.Translate(Languages.L.CouldNotRunTheDictionaryAttack));
-                            listBoxLog.TopIndex = listBoxLog.Items.Count - 1;
+                            string failedText = Languages.TranslateOrDefault("CouldNotRunTheRainbowTableAttack", "Could not run the Rainbow Table Attack (wrong file or algorithm).");
+                            MessageBox.Show(failedText, Languages.Translate(Languages.L.Warning), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            if (Settings.ShowLog)
+                            {
+                                listBoxLog.Items.Add(failedText);
+                                listBoxLog.TopIndex = listBoxLog.Items.Count - 1;
+                            }
                         }
                         if (timerRainbowTableAttack != null) timerRainbowTableAttack.Stop();
                     }
@@ -779,19 +852,20 @@ namespace HashTester
                 {
                     if (Settings.ShowLog)
                     {
-                        listBoxLog.Items.Add(Languages.Translate(Languages.L.InvalidFileFormatOrFileNotFoundCancellingDictionaryAttack));
+                        listBoxLog.Items.Add(Languages.TranslateOrDefault("InvalidFileFormatOrFileNotFoundCancellingRainbowTableAttack", "Invalid file format or file not found, cancelling the Rainbow Table Attack."));
                         listBoxLog.TopIndex = listBoxLog.Items.Count - 1;
                     }
                     if (timerRainbowTableAttack != null) timerRainbowTableAttack.Stop();
                 }
-                if (timerRainbowTableAttack != null) timerRainbowTableAttack.Dispose();
+                if (timerRainbowTableAttack != null) timerRainbowTableAttack.Stop(); //The timer is used again by the next attack, it is not disposed
                 TurnOnUI();
                 taskCurrentlyWorking = false;
                 currentTaskType = TaskType.None;
             }
             catch (Exception ex)
             {
-                MessageBox.Show(Languages.Translate(Languages.L.AnErrorHasOccuredInTheProgram) + Environment.NewLine + ex.Message, Languages.Translate(Languages.L.Error),MessageBoxButtons.OK, MessageBoxIcon.Error);
+                timerRainbowTableAttack.Stop();
+                MessageBox.Show(Languages.Translate(Languages.L.AnErrorHasOccuredInTheProgram) + Environment.NewLine + ex.Message, Languages.Translate(Languages.L.Error), MessageBoxButtons.OK, MessageBoxIcon.Error);
                 TurnOnUI();
                 FilesCleanUp("InputSplit");
                 FilesCleanUp("Temp");
@@ -810,7 +884,7 @@ namespace HashTester
             try
             {
                 if (rainbowTableAttack.Stopwatch != null)
-                {                  
+                {
                     long currentLinesProcessed = rainbowTableAttack.LinesProcessed;
                     int triesBetween = (int)(currentLinesProcessed - RainbowAttacknumberOfLinesInLastUpdate);
                     RainbowAttacknumberOfLinesInLastUpdate = currentLinesProcessed;
@@ -820,13 +894,13 @@ namespace HashTester
 
                     // Speed Calculation
                     double speed = triesBetween / (Settings.UpdateUIms / 1000.0);
-                    labelStatCurrentSpeed.Text = Languages.Translate(Languages.L.CurrentSpeed) + " /s: " + speed.ToString("#,0");
+                    labelStatCurrentSpeed.Text = Languages.Translate(Languages.L.CurrentSpeedS) + ": " + speed.ToString("#,0");
                     labelStatAttempts.Text = Languages.Translate(Languages.L.NumberOfLinesProcessed) + ": " + currentLinesProcessed.ToString("#,0");
 
                     // Average Speed Calculation
                     double averageSpeed = 0;
                     if (rainbowTableAttack.Stopwatch.ElapsedMilliseconds != 0) averageSpeed = currentLinesProcessed / (rainbowTableAttack.Stopwatch.ElapsedMilliseconds / 1000.0);
-                    labelStatSpeed.Text = Languages.Translate(Languages.L.AverageSpeed) + " /s: " + Math.Floor(averageSpeed).ToString("#,0");
+                    labelStatSpeed.Text = Languages.Translate(Languages.L.AverageSpeedS) + ": " + Math.Floor(averageSpeed).ToString("#,0");
 
                     // Progress Bar Update
                     int progress = 0;
@@ -867,153 +941,169 @@ namespace HashTester
         /// <param name="e"></param>
         private async void buttonBruteForceAttack_Click(object sender, EventArgs e)
         {
+            //Checks before anything is turned off
+            if (!checkBoxLowerCase.Checked && !checkBoxUpperCase.Checked && !checkBoxDigits.Checked && !checkBoxSpecialChars.Checked)
+            {
+                MessageBox.Show(Languages.Translate(Languages.L.PleaseEnterValidValues), Languages.Translate(Languages.L.Warning), MessageBoxButtons.OK, MessageBoxIcon.Warning); //No characters to try
+                return;
+            }
+            if (textBoxBruteForce.Text.Length == 0 || (radioButtonBruteForceHashed.Checked && string.IsNullOrWhiteSpace(textBoxBruteForce.Text)))
+            {
+                MessageBox.Show(Languages.Translate(Languages.L.PleaseEnterValidValues), Languages.Translate(Languages.L.Warning), MessageBoxButtons.OK, MessageBoxIcon.Warning); //Nothing to look for
+                return;
+            }
             taskCurrentlyWorking = true;
             currentTaskType = TaskType.BruteForceAttack;
             TurnOffUI();
-            string userHashInput = textBoxBruteForce.Text;
-            int userPasswordLenght = 0;
-            if (radioButtonRegularBruteForce.Checked)
+            try
             {
-                userPasswordLenght = textBoxBruteForce.Text.Length;
-                userHashInput = hasher.Hash(textBoxBruteForce.Text, bruteForceAlgorithm);
-                if (Settings.ShowLog)
+                string userHashInput = textBoxBruteForce.Text;
+                int userPasswordLenght = 0;
+                if (radioButtonRegularBruteForce.Checked)
                 {
-                    listBoxLog.Items.Add(Languages.Translate(Languages.L.Hashing) + " '" + textBoxBruteForce.Text + "' " + Languages.Translate(Languages.L.Into) + " " + userHashInput + ".");
-                    listBoxLog.TopIndex = listBoxLog.Items.Count - 1;
-                }
-            }
-            else
-            {
-                userPasswordLenght = (int)numericUpDownLenght.Value;
-            }
-            if (checkBoxUnknownLenghtBruteForce.Checked) userPasswordLenght = 0;
-
-            //SetUp            
-            bool[] checkBoxUsableCharsForAttack = { false, false, false, false };
-            //AllUsableChars Based on Input
-            BruteForceAttack.usableChars =  bruteForce.SelectAllUsableChars(
-                 checkBoxLowerCase.Checked,
-                 checkBoxUpperCase.Checked,
-                 checkBoxDigits.Checked,
-                 checkBoxSpecialChars.Checked
-             );
-            //timer
-            timerBruteForce.Interval = Settings.UpdateUIms;
-            timerBruteForce.Tick += UpdateTheUIBruteForceAttack;   
-            
-            //Task Set Up                
-            List<Task> allTasks = new List<Task>();
-            BigInteger temp = bruteForce.CalculateAllPossibleCombinations(checkBoxUnknownLenghtBruteForce.Checked, (int)numericUpDownLenght.Value);
-            if (Settings.ShowLog)
-            {
-                listBoxLog.Items.Add(Languages.Translate(Languages.L.NumberOfAllPossibleCombinations) + ": " + temp.ToString("N0"));
-                listBoxLog.TopIndex = listBoxLog.Items.Count - 1;
-            }
-            //multi thread
-            if (checkBoxPerformanceMode.Checked && FormManagement.UseMultiThread())
-            {                
-                Console.WriteLine(Languages.Translate(Languages.L.PerformanceModeOn));
-                timerBruteForce.Start();
-                await Task.Run(() => bruteForce.BruteForceAttackMultiThread(
-                    bruteForceAlgorithm, //algorithm
-                    userHashInput, //input
-                    (ulong)numericUpDownMaxAttempts.Value, //maxAttempts
-                    userPasswordLenght, //password lenght (0 if more)
-                    checkBoxUnknownLenghtBruteForce.Checked, 
-                    (ulong)numericUpDownStopTimer.Value)); //Time to stop in sec.                
-            }
-            //single Thread
-            else
-            {
-                Console.WriteLine(Languages.Translate(Languages.L.PerformanceModeOff));
-                timerBruteForce.Start();
-                await Task.Run(() => bruteForce.PasswordBruteForce
-                (
-                    bruteForceAlgorithm, //algorithm
-                    false, //useMultiThreading
-                    0, //ThreadID
-                    1, //numberOfThreadsUsed
-                    userHashInput,
-                    (ulong)numericUpDownMaxAttempts.Value, 
-                    userPasswordLenght,
-                    (ulong)numericUpDownStopTimer.Value,
-                    //next is completely useless for single thread
-                    0, //start Index
-                    temp)); //end Index
-            }
-            timerBruteForce.Stop();
-            timerBruteForce.Dispose();
-            UpdateTheUIBruteForceAttack(sender, e); //last update                                                    
-            //Output
-            if (bruteForce.FoundPasswordBool)
-            {
-                string message = Languages.Translate(Languages.L.PasswordFound) + "\n" + 
-                          "\n" + Languages.Translate(Languages.L.OriginalHash) + ": " + userHashInput + 
-                          "\n" + Languages.Translate(Languages.L.FoundPasswordHash) + ": " + hasher.Hash(bruteForce.FoundPassword, bruteForceAlgorithm) +
-                          "\n" + Languages.Translate(Languages.L.FoundPasswordInUtf8) + ": " + bruteForce.FoundPassword +
-                          "\n" + Languages.Translate(Languages.L.FoundPasswordInHex) + ": " + ConvertToHexBasedOnUser(bruteForce.FoundPassword) + 
-                          "\n" + Languages.Translate(Languages.L.Attempts) + ": " + bruteForce.Attempts +
-                          "\n" + Languages.Translate(Languages.L.Timer) + ": " + labelStatTimer.Text +
-                          "\n" + Languages.Translate(Languages.L.AverageSpeed) + ": " + labelStatSpeed.Text;
-
-                if (Settings.ShowLog)
-                {
-                    listBoxLog.Items.Add("----------------------------");
-                    listBoxLog.Items.Add(Languages.Translate(Languages.L.PasswordFound));
-                    listBoxLog.Items.Add(Languages.Translate(Languages.L.OriginalHash) + ": " + userHashInput);
-                    listBoxLog.Items.Add(Languages.Translate(Languages.L.FoundPasswordHash) + ": " + hasher.Hash(bruteForce.FoundPassword, bruteForceAlgorithm));
-                    listBoxLog.Items.Add(Languages.Translate(Languages.L.FoundPasswordInUtf8) + ": " + bruteForce.FoundPassword);
-                    listBoxLog.Items.Add(Languages.Translate(Languages.L.FoundPasswordInHex) + ": " + ConvertToHexBasedOnUser(bruteForce.FoundPassword));
-                    listBoxLog.Items.Add(Languages.Translate(Languages.L.Attempts) + ": " + bruteForce.Attempts);
-                    try
+                    userPasswordLenght = textBoxBruteForce.Text.Length;
+                    userHashInput = hasher.Hash(textBoxBruteForce.Text, bruteForceAlgorithm);
+                    if (Settings.ShowLog)
                     {
-                        string s = Languages.Translate(Languages.L.Timer) + ": " + labelStatTimer.Text.Split(' ')[1];
-                        listBoxLog.Items.Add(s);
+                        listBoxLog.Items.Add(Languages.Translate(Languages.L.Hashing) + " '" + textBoxBruteForce.Text + "' " + Languages.Translate(Languages.L.Into) + " " + userHashInput + ".");
+                        listBoxLog.TopIndex = listBoxLog.Items.Count - 1;
                     }
-                    catch
+                }
+                else
+                {
+                    userHashInput = textBoxBruteForce.Text.Trim().ToLowerInvariant(); //The hash is lowercase hex, without spaces
+                    userPasswordLenght = (int)numericUpDownLenght.Value;
+                }
+                if (checkBoxUnknownLenghtBruteForce.Checked) userPasswordLenght = 0;
+
+                //SetUp
+                //AllUsableChars Based on Input
+                BruteForceAttack.usableChars = bruteForce.SelectAllUsableChars(
+                     checkBoxLowerCase.Checked,
+                     checkBoxUpperCase.Checked,
+                     checkBoxDigits.Checked,
+                     checkBoxSpecialChars.Checked
+                 );
+                //timer (the Tick handler is added once in Load)
+                numberOfAttemptsInLastUpdateBruteForce = 0; //Counter of the previous run
+                timerBruteForce.Interval = Settings.UpdateUIms;
+
+                //Task Set Up
+                BigInteger temp = bruteForce.CalculateAllPossibleCombinations(checkBoxUnknownLenghtBruteForce.Checked, userPasswordLenght);
+                if (Settings.ShowLog)
+                {
+                    listBoxLog.Items.Add(Languages.Translate(Languages.L.NumberOfAllPossibleCombinations) + ": " + temp.ToString("N0"));
+                    listBoxLog.TopIndex = listBoxLog.Items.Count - 1;
+                }
+                //multi thread
+                if (checkBoxPerformanceMode.Checked && FormManagement.UseMultiThread())
+                {
+                    Console.WriteLine(Languages.Translate(Languages.L.PerformanceModeOn));
+                    timerBruteForce.Start();
+                    await Task.Run(() => bruteForce.BruteForceAttackMultiThread(
+                        bruteForceAlgorithm, //algorithm
+                        userHashInput, //input
+                        (ulong)numericUpDownMaxAttempts.Value, //maxAttempts
+                        userPasswordLenght, //password lenght (0 if more)
+                        checkBoxUnknownLenghtBruteForce.Checked,
+                        (ulong)numericUpDownStopTimer.Value)); //Time to stop in sec.
+                }
+                //single Thread
+                else
+                {
+                    Console.WriteLine(Languages.Translate(Languages.L.PerformanceModeOff));
+                    timerBruteForce.Start();
+                    await Task.Run(() => bruteForce.PasswordBruteForce
+                    (
+                        bruteForceAlgorithm, //algorithm
+                        false, //useMultiThreading
+                        0, //ThreadID
+                        1, //numberOfThreadsUsed
+                        userHashInput,
+                        (ulong)numericUpDownMaxAttempts.Value,
+                        userPasswordLenght,
+                        (ulong)numericUpDownStopTimer.Value,
+                        //next is completely useless for single thread
+                        0, //start Index
+                        temp)); //end Index
+                }
+                timerBruteForce.Stop();
+                UpdateTheUIBruteForceAttack(sender, e); //last update
+                //Output
+                string elapsedText = FormatElapsed(bruteForce.Stopwatch) + " s";
+                long elapsedMilliseconds = bruteForce.Stopwatch.ElapsedMilliseconds;
+                double averageSpeedValue = elapsedMilliseconds > 0 ? bruteForce.Attempts / (elapsedMilliseconds / 1000.0) : 0;
+                string averageSpeedText = Math.Floor(averageSpeedValue).ToString("#,0") + " /s";
+                if (bruteForce.FoundPasswordBool)
+                {
+                    string foundPasswordHash = hasher.Hash(bruteForce.FoundPassword, bruteForceAlgorithm);
+                    string message = Languages.Translate(Languages.L.PasswordFound) + "\n" +
+                              "\n" + Languages.Translate(Languages.L.OriginalHash) + ": " + userHashInput +
+                              "\n" + Languages.Translate(Languages.L.FoundPasswordHash) + ": " + foundPasswordHash +
+                              "\n" + Languages.Translate(Languages.L.FoundPasswordInUtf8) + ": " + bruteForce.FoundPassword;
+                    if (checkBoxHexOutputBruteForce.Checked) message += "\n" + Languages.Translate(Languages.L.FoundPasswordInHex) + ": " + ConvertToHexBasedOnUser(bruteForce.FoundPassword);
+                    message += "\n" + Languages.Translate(Languages.L.Attempts) + ": " + bruteForce.Attempts +
+                              "\n" + Languages.Translate(Languages.L.Timer) + ": " + elapsedText +
+                              "\n" + Languages.Translate(Languages.L.AverageSpeed) + ": " + averageSpeedText;
+
+                    if (Settings.ShowLog)
                     {
-                        listBoxLog.Items.Add(Languages.Translate(Languages.L.Timer) + ": " + Languages.Translate(Languages.L.fast4you2));
+                        listBoxLog.Items.Add("----------------------------");
+                        listBoxLog.Items.Add(Languages.Translate(Languages.L.PasswordFound));
+                        listBoxLog.Items.Add(Languages.Translate(Languages.L.OriginalHash) + ": " + userHashInput);
+                        listBoxLog.Items.Add(Languages.Translate(Languages.L.FoundPasswordHash) + ": " + foundPasswordHash);
+                        listBoxLog.Items.Add(Languages.Translate(Languages.L.FoundPasswordInUtf8) + ": " + bruteForce.FoundPassword);
+                        if (checkBoxHexOutputBruteForce.Checked) listBoxLog.Items.Add(Languages.Translate(Languages.L.FoundPasswordInHex) + ": " + ConvertToHexBasedOnUser(bruteForce.FoundPassword));
+                        listBoxLog.Items.Add(Languages.Translate(Languages.L.Attempts) + ": " + bruteForce.Attempts);
+                        listBoxLog.Items.Add(Languages.Translate(Languages.L.Timer) + ": " + elapsedText);
+                        listBoxLog.Items.Add(Languages.Translate(Languages.L.AverageSpeed) + ": " + averageSpeedText);
+                        listBoxLog.TopIndex = listBoxLog.Items.Count - 1;
                     }
-                    listBoxLog.Items.Add(Languages.Translate(Languages.L.AverageSpeed) + ": " + labelStatSpeed.Text);
-                    listBoxLog.TopIndex = listBoxLog.Items.Count - 1;
+                    PasswordFoundMessageBox(message, userHashInput, bruteForce.FoundPassword, bruteForceAlgorithm);
                 }
-                PasswordFoundMessageBox(message, userHashInput, bruteForce.FoundPassword);
-            }
-            else if (bruteForce.RanOutOfAttemps)
-            {
-                if (Settings.ShowLog)
+                else if (bruteForce.RanOutOfAttemps)
                 {
-                    listBoxLog.Items.Add(Languages.Translate(Languages.L.CouldNotFindAPasswordUnderTheGivenAttempts));
-                    listBoxLog.TopIndex = listBoxLog.Items.Count - 1;
+                    if (Settings.ShowLog)
+                    {
+                        listBoxLog.Items.Add(Languages.Translate(Languages.L.CouldNotFindAPasswordUnderTheGivenAttempts));
+                        listBoxLog.TopIndex = listBoxLog.Items.Count - 1;
+                    }
+                    MessageBox.Show(Languages.Translate(Languages.L.CouldNotFindAPasswordUnderTheGivenAttempts), Languages.Translate(Languages.L.Abandoned), MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
-                MessageBox.Show(Languages.Translate(Languages.L.CouldNotFindAPasswordUnderTheGivenAttempts), Languages.Translate(Languages.L.Abandoned), MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            }
-            else if (bruteForce.RanOutOfTime)
-            {
-                if (Settings.ShowLog)
+                else if (bruteForce.RanOutOfTime)
                 {
-                    listBoxLog.Items.Add(Languages.Translate(Languages.L.CouldNotFindAPasswordUnderTheGivenAttempts));
-                    listBoxLog.TopIndex = listBoxLog.Items.Count - 1;
+                    if (Settings.ShowLog)
+                    {
+                        listBoxLog.Items.Add(Languages.Translate(Languages.L.TheProgramCouldNotFindThePasswordWithinTheTimeLimit));
+                        listBoxLog.TopIndex = listBoxLog.Items.Count - 1;
+                    }
+                    MessageBox.Show(Languages.Translate(Languages.L.TheProgramCouldNotFindThePasswordWithinTheTimeLimit), Languages.Translate(Languages.L.Abandoned), MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
-                MessageBox.Show(Languages.Translate(Languages.L.CouldNotFindAPasswordUnderTheGivenAttempts), Languages.Translate(Languages.L.Abandoned), MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            }
-            else if (bruteForce.UserAborted)
-            {
-                //yeah, programmer 100
-                Console.WriteLine("BruteForce: User Aborted");
-            }
-            else
-            {
-                if (Settings.ShowLog)
+                else if (bruteForce.UserAborted || userAbortedTheProcess)
                 {
-                    listBoxLog.Items.Add(Languages.Translate(Languages.L.CouldNotFindTheOriginalPassword));
-                    listBoxLog.TopIndex = listBoxLog.Items.Count - 1;
+                    ReportAbort();
                 }
-                MessageBox.Show(Languages.Translate(Languages.L.CouldNotFindTheOriginalPassword));
+                else
+                {
+                    if (Settings.ShowLog)
+                    {
+                        listBoxLog.Items.Add(Languages.Translate(Languages.L.CouldNotFindTheOriginalPassword));
+                        listBoxLog.TopIndex = listBoxLog.Items.Count - 1;
+                    }
+                    MessageBox.Show(Languages.Translate(Languages.L.CouldNotFindTheOriginalPassword));
+                }
             }
-            taskCurrentlyWorking = true;
-            currentTaskType = TaskType.None;
-            TurnOnUI();
+            catch (Exception ex)
+            {
+                timerBruteForce.Stop();
+                MessageBox.Show(Languages.Translate(Languages.L.AnErrorHasOccuredInTheProgram) + Environment.NewLine + ex.Message, Languages.Translate(Languages.L.Error), MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                taskCurrentlyWorking = false; //Nothing is running anymore (Abort would show an error otherwise)
+                currentTaskType = TaskType.None;
+                TurnOnUI();
+            }
         }
         private long numberOfAttemptsInLastUpdateBruteForce = 0;
 
@@ -1027,26 +1117,24 @@ namespace HashTester
         {
             try
             {
-                if (bruteForce.Stopwatch != null && bruteForce.Stopwatch.ElapsedMilliseconds != 0)
+                if (bruteForce.Stopwatch != null) //Also the very first milliseconds, a fast find would show no time otherwise
                 {
-                    //Console.WriteLine("UpdateTheUIBruteForceAttack");
-                    int seconds = (int)(bruteForce.Stopwatch.ElapsedMilliseconds / 1000);
-                    int milliseconds = (int)(bruteForce.Stopwatch.ElapsedMilliseconds % 1000);
-                    labelStatTimer.Text = Languages.Translate(Languages.L.Timer) + ": " + seconds + "." + milliseconds + " s";
+                    long elapsedMilliseconds = bruteForce.Stopwatch.ElapsedMilliseconds;
+                    labelStatTimer.Text = Languages.Translate(Languages.L.Timer) + ": " + FormatElapsed(bruteForce.Stopwatch) + " s";
                     int triesBetween = (int)(bruteForce.Attempts - numberOfAttemptsInLastUpdateBruteForce);
                     numberOfAttemptsInLastUpdateBruteForce = bruteForce.Attempts;
 
                     //Update Speed
                     double speed = triesBetween / (Settings.UpdateUIms / 1000.0);
-                    labelStatCurrentSpeed.Text = Languages.Translate(Languages.L.CurrentSpeed) + ":  " + speed.ToString("#,0");
+                    labelStatCurrentSpeed.Text = Languages.Translate(Languages.L.CurrentSpeedS) + ": " + speed.ToString("#,0");
 
                     //Attempts
                     labelStatAttempts.Text = Languages.Translate(Languages.L.NumberOfAttempts) + ": " + bruteForce.Attempts.ToString("#,0");
 
                     //Update Average Speed
                     double averageSpeed = 0;
-                    averageSpeed = bruteForce.Attempts / (bruteForce.Stopwatch.ElapsedMilliseconds / 1000.0); //Average speed per second            
-                    labelStatSpeed.Text = Languages.Translate(Languages.L.AverageSpeed) + " /s: " + Math.Floor(averageSpeed).ToString("#,0");
+                    if (elapsedMilliseconds > 0) averageSpeed = bruteForce.Attempts / (elapsedMilliseconds / 1000.0); //Average speed per second
+                    labelStatSpeed.Text = Languages.Translate(Languages.L.AverageSpeedS) + ": " + Math.Floor(averageSpeed).ToString("#,0");
 
                     //update progressbar
                     progressBar1.Value = bruteForce.Progress;
@@ -1061,7 +1149,16 @@ namespace HashTester
                 Console.WriteLine("ERROR in UpdateUITable brute force attack: " + ex.Message);
                 return;
             }
-        }       
+        }
+
+        /// <summary>
+        /// Elapsed time of a stopwatch as seconds.milliseconds (5 ms is 0.005, not 0.5)
+        /// </summary>
+        private static string FormatElapsed(Stopwatch stopwatch)
+        {
+            long milliseconds = stopwatch == null ? 0 : stopwatch.ElapsedMilliseconds;
+            return (milliseconds / 1000) + "." + (milliseconds % 1000).ToString("000");
+        }
         #endregion
 
         /// <summary>
@@ -1070,7 +1167,7 @@ namespace HashTester
         private void TurnOffUI()
         {
             progressBar1.Value = 0;
-            TurnOffUIRecursive(this);           
+            TurnOffUIRecursive(this);
         }
 
 
@@ -1092,7 +1189,7 @@ namespace HashTester
                     TurnOffUIRecursive(child);
                 }
                 return;
-            }            
+            }
             c.Enabled = false;
             foreach (Control child in c.Controls)
             {
@@ -1111,7 +1208,7 @@ namespace HashTester
             TurnOnUIRecursive(this); //Needs to be before RockYouRadioButtonsCheck
             RockYouRadioButtonsCheck();
         }
-        
+
         /// <summary>
         /// Turns on UI recursively
         /// </summary>
@@ -1131,13 +1228,22 @@ namespace HashTester
         /// </summary>
         /// <param name="text"></param>
         /// <returns></returns>
-        private string ConvertToHexBasedOnUser(string text) //this is only here because Im lazy
+        private string ConvertToHexBasedOnUser(string text) //The callers show the HEX line only when the user wants it
         {
-            if (checkBoxHexOutputBruteForce.Checked)
+            return FormManagement.ConvertStringToHex(text);
+        }
+
+        /// <summary>
+        /// Says that the user aborted the process (the one place for it, called when the aborted task ends)
+        /// </summary>
+        private void ReportAbort()
+        {
+            if (Settings.ShowLog)
             {
-                return FormManagement.ConvertStringToHex(text);
+                listBoxLog.Items.Add(Languages.Translate(Languages.L.TheUserHasAbortedTheProcess));
+                listBoxLog.TopIndex = listBoxLog.Items.Count - 1;
             }
-            else { return text; }
+            MessageBox.Show(Languages.Translate(Languages.L.TheProcessHasBeenAbandoned), Languages.Translate(Languages.L.Aborted), MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
 
@@ -1147,40 +1253,43 @@ namespace HashTester
         /// <param name="message"></param>
         /// <param name="inputHash"></param>
         /// <param name="password"></param>
-        public void PasswordFoundMessageBox(string message, string inputHash, string password)
-        {            
+        /// <param name="algorithm">Algorithm of the attack that found the password</param>
+        public void PasswordFoundMessageBox(string message, string inputHash, string password, Hasher.HashingAlgorithm algorithm)
+        {
             if (MessageBox.Show(Languages.Translate(Languages.L.WouldYouLikeToSaveFoundPasswordToATxtFile), Languages.Translate(Languages.L.Confirmation), MessageBoxButtons.OKCancel, MessageBoxIcon.Question) == DialogResult.OK)
             {
-                string path = Path.GetFullPath(Settings.DirectoryPathToWordlists);
-                string path2 = "";
-                bool foundName = false;
-                int number = 1;
-                //Finding name
-                while (!foundName)
+                try
                 {
-                    if (!File.Exists(path + "JailbreakPassword (" + bruteForceAlgorithm.ToString() + ")-" + number + ".txt"))
+                    string folder = Path.GetFullPath(Settings.DirectoryPathToWordlists);
+                    //Finding name (the same name that is written is the one that is checked)
+                    int number = 1;
+                    string fullPath = Path.Combine(folder, "JailbreakPassword (" + algorithm.ToString() + ")-" + number + ".txt");
+                    while (File.Exists(fullPath))
                     {
-                        foundName = true;
-                        path2 = bruteForceAlgorithm.ToString() + "-" + number + ".txt";
+                        number++;
+                        fullPath = Path.Combine(folder, "JailbreakPassword (" + algorithm.ToString() + ")-" + number + ".txt");
                     }
-                    else number++;
+                    //Writing Results
+                    using (StreamWriter writer = new StreamWriter(fullPath))
+                    {
+                        writer.WriteLine("Algorithm=" + algorithm.ToString());
+                        writer.WriteLine("<HASH>");
+                        writer.WriteLine("Input hash: " + inputHash);
+                        writer.WriteLine("Found hash: " + hasher.Hash(password, algorithm));
+                        writer.WriteLine("Password UTF-8: " + password);
+                        if (checkBoxHexOutputBruteForce.Checked) writer.WriteLine("Password HEX:  " + ConvertToHexBasedOnUser(password));
+                    }
                 }
-                //Writing Results
-                using (StreamWriter writer = new StreamWriter(path + path2))
+                catch (Exception ex)
                 {
-                    writer.WriteLine("Algorithm=" + bruteForceAlgorithm.ToString());
-                    writer.WriteLine("<HASH>");
-                    writer.WriteLine("Input hash: " + inputHash);
-                    writer.WriteLine("Found hash: " + hasher.Hash(password, bruteForceAlgorithm));
-                    writer.WriteLine("Password UTF-8: " + password);
-                    writer.WriteLine("Password HEX:  " + ConvertToHexBasedOnUser(password));
+                    MessageBox.Show(Languages.Translate(Languages.L.AnErrorHasOccuredInTheProgram) + Environment.NewLine + ex.Message, Languages.Translate(Languages.L.Error), MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             }
             MessageBox.Show(message, Languages.Translate(Languages.L.PasswordFound), MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         /// <summary>
-        /// Cancels the current task using Tokens
+        /// Cancels the current task using Tokens. The message about the abort is shown once, when the aborted task ends
         /// </summary>
         /// <param name="sender"></param>
         /// <param name="e"></param>
@@ -1193,50 +1302,22 @@ namespace HashTester
                 {
                     case TaskType.RainbowTableGenerator:
                         {
-                            timerRainbowTableGen.Dispose();
-                            rainbowTable.Abort();
-                            if (Settings.ShowLog)
-                            {
-                                listBoxLog.Items.Add(Languages.Translate(Languages.L.TheUserHasAbortedTheProcess));
-                                listBoxLog.TopIndex = listBoxLog.Items.Count - 1;
-                            }
-                            MessageBox.Show(Languages.Translate(Languages.L.TheProcessHasBeenAbandoned), Languages.Translate(Languages.L.Aborted), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                            rainbowTable.Abort(); //The timers are not disposed, they are used again by the next run
                             break;
                         }
                     case TaskType.RainbowTableAttack:
                         {
-                            timerRainbowTableAttack.Dispose();
                             rainbowTableAttack.Abort();
-                            if (Settings.ShowLog)
-                            {
-                                listBoxLog.Items.Add(Languages.Translate(Languages.L.TheUserHasAbortedTheProcess));
-                                listBoxLog.TopIndex = listBoxLog.Items.Count - 1;
-                            }
-                            MessageBox.Show(Languages.Translate(Languages.L.TheProcessHasBeenAbandoned), Languages.Translate(Languages.L.Aborted), MessageBoxButtons.OK, MessageBoxIcon.Information);
                             break;
                         }
                     case TaskType.DictionaryAttack:
                         {
-                            timerDictionary.Dispose();
                             dictionaryAttack.Abort();
-                            if (Settings.ShowLog)
-                            {
-                                listBoxLog.Items.Add(Languages.Translate(Languages.L.TheUserHasAbortedTheProcess));
-                                listBoxLog.TopIndex = listBoxLog.Items.Count - 1;
-                            }
-                            MessageBox.Show(Languages.Translate(Languages.L.TheProcessHasBeenAbandoned), Languages.Translate(Languages.L.Aborted), MessageBoxButtons.OK, MessageBoxIcon.Information);
                             break;
                         }
                     case TaskType.BruteForceAttack:
                         {
-                            timerBruteForce.Dispose();
                             bruteForce.Abort();
-                            if (Settings.ShowLog)
-                            {
-                                listBoxLog.Items.Add(Languages.Translate(Languages.L.TheUserHasAbortedTheProcess));
-                                listBoxLog.TopIndex = listBoxLog.Items.Count - 1;
-                            }
-                            MessageBox.Show(Languages.Translate(Languages.L.TheProcessHasBeenAbandoned), Languages.Translate(Languages.L.Aborted), MessageBoxButtons.OK, MessageBoxIcon.Information);
                             break;
                         }
                     case TaskType.None:
@@ -1246,6 +1327,11 @@ namespace HashTester
                         }
                 }
             }
+        }
+
+        private void radioButtonHashedDictionary_CheckedChanged(object sender, EventArgs e)
+        {
+
         }
     }
 }

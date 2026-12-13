@@ -44,18 +44,20 @@ namespace HashTester
             if (string.IsNullOrEmpty(textBox1.Text))
             {
                 MessageBox.Show(Languages.Translate(Languages.L.PleaseEnterValidInputIntoText01), Languages.Translate(Languages.L.Warning), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                textBox1.Focus();
                 return;
             }
             if (string.IsNullOrEmpty(textBox2.Text))
             {
                 MessageBox.Show(Languages.Translate(Languages.L.PleaseEnterValidInputIntoText02), Languages.Translate(Languages.L.Warning), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                textBox2.Focus();
                 return;
             }
             //What format is the text
             CollisionDetectionFormat collisionDetectionFormat = CollisionDetectionFormat.STRING;
             if (radioButtonHex.Checked) collisionDetectionFormat = CollisionDetectionFormat.HEX;
             else if (radioButtonBinary.Checked) collisionDetectionFormat = CollisionDetectionFormat.BIN;
-            CheckCollision(hashingAlgorithm, textBox1.Text, textBox2.Text, collisionDetectionFormat);
+            if (!CheckCollision(hashingAlgorithm, textBox1.Text, textBox2.Text, collisionDetectionFormat)) textBox1.Focus(); //Invalid input
         }
 
         /// <summary>
@@ -94,30 +96,41 @@ namespace HashTester
         /// <param name="text01">String based input one</param>
         /// <param name="text02">String based input two</param>
         /// <param name="format">If input is a string, BIN or HEX</param>
-        private void CheckCollision(Hasher.HashingAlgorithm hashAlgorithm, string text01, string text02, CollisionDetectionFormat format)
+        /// <returns>False if the input could not be converted (nothing was compared)</returns>
+        private bool CheckCollision(Hasher.HashingAlgorithm hashAlgorithm, string text01, string text02, CollisionDetectionFormat format)
         {
             Hasher hasher = new Hasher();
             string hash01 = "", hash02 = "";
-            if (format == CollisionDetectionFormat.HEX)
+            bool sameInput; //Two identical inputs always have the same hash, that is not a collision
+            if (format == CollisionDetectionFormat.HEX || format == CollisionDetectionFormat.BIN)
             {
-                string temp = ConvertHexToString(text01);
-                hash01 = hasher.Hash(temp, hashAlgorithm);
-                string temp2 = ConvertHexToString(text02);
+                byte[] temp, temp2;
+                if (format == CollisionDetectionFormat.HEX)
+                {
+                    temp = ConvertHexToBytes(text01);
+                    temp2 = ConvertHexToBytes(text02);
+                }
+                else
+                {
+                    temp = ConvertBinToByte(text01);
+                    temp2 = ConvertBinToByte(text02);
+                }
+                if (temp == null || temp2 == null)
+                {
+                    MessageBox.Show(Languages.Translate(Languages.L.CouldNotConvertInputToString), Languages.Translate(Languages.L.Error), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return false;
+                }
+                hash01 = hasher.Hash(temp, hashAlgorithm); //Bytes are hashed as they are
                 hash02 = hasher.Hash(temp2, hashAlgorithm);
-            }
-            else if (format == CollisionDetectionFormat.BIN)
-            {
-                byte[] temp = ConvertBinToByte(text01);
-                hash01 = hasher.Hash(temp, hashAlgorithm);
-                byte[] temp2 = ConvertBinToByte(text02);
-                hash02 = hasher.Hash(temp2, hashAlgorithm);
+                sameInput = temp.SequenceEqual(temp2);
             }
             else //string
             {
                 hash01 = hasher.Hash(text01, hashAlgorithm);
                 hash02 = hasher.Hash(text02, hashAlgorithm);
+                sameInput = string.Equals(text01, text02, StringComparison.Ordinal);
             }
-            if (hash01 == hash02)
+            if (hash01 == hash02 && !sameInput)
             {
                 string s = Languages.Translate(Languages.L.CollisionDetected) + Environment.NewLine +
                     Languages.Translate(Languages.L.Text) + "01: " + text01.Substring(0, Math.Min(text01.Length, 256)) + Environment.NewLine +
@@ -132,9 +145,26 @@ namespace HashTester
                     Languages.Translate(Languages.L.Hash) + "02: " + hash02;
                 MessageBox.Show(s, Languages.Translate(Languages.L.Info), MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
+            return true;
         }
 
         #region Convertors
+
+        /// <summary>
+        /// Converts hex to bytes
+        /// </summary>
+        /// <param name="hex">text in hex</param>
+        /// <returns>Bytes, or null if the hex is not valid (odd number of digits, invalid characters)</returns>
+        private byte[] ConvertHexToBytes(string hex)
+        {
+            if (!TryNormalizeHex(hex, out string formattedHex) || formattedHex.Length == 0 || formattedHex.Length % 2 != 0) return null;
+            byte[] bytes = new byte[formattedHex.Length / 2];
+            for (int i = 0; i < bytes.Length; i++)
+            {
+                bytes[i] = Convert.ToByte(formattedHex.Substring(i * 2, 2), 16);
+            }
+            return bytes;
+        }
 
         /// <summary>
         /// Converts hex to string
@@ -221,10 +251,11 @@ namespace HashTester
         /// Converts binary to bytes
         /// </summary>
         /// <param name="binary">Input text</param>
-        /// <returns>Output bytes</returns>
+        /// <returns>Output bytes, or null if the input is not valid binary</returns>
         private byte[] ConvertBinToByte(string binary)
         {
             binary = binary.Replace(" ", "").Replace("-", "");
+            if (binary.Length == 0) return null;
             try
             {
                 int remainder = binary.Length % 8;
@@ -236,10 +267,9 @@ namespace HashTester
                 }
                 return bytes;
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                MessageBox.Show(Languages.Translate(Languages.L.CouldNotConvertInputToString) + Environment.NewLine + ex.Message, Languages.Translate(Languages.L.Error), MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return new byte[0];
+                return null; //CheckCollision tells the user
             }
         }
 
@@ -318,7 +348,7 @@ namespace HashTester
                             }
                         }
                         if (gotInformation && !String.IsNullOrEmpty(textCollision01) && !String.IsNullOrEmpty(textCollision02)) CheckCollision(algorithmTemp, textCollision01, textCollision02, format);
-                        else MessageBox.Show(Languages.Translate(Languages.L.CouldNotReadTheContentsOfThisFile), Languages.Translate(Languages.L.And), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        else MessageBox.Show(Languages.Translate(Languages.L.CouldNotReadTheContentsOfThisFile), Languages.Translate(Languages.L.Error), MessageBoxButtons.OK, MessageBoxIcon.Error);
                     }
                 }
             }

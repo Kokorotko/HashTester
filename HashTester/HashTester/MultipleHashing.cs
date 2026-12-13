@@ -26,7 +26,6 @@ namespace HashTester
         {
             InitializeComponent();
         }
-        Form1 mainForm = new Form1();
         
         /// <summary>
         /// Closes the form
@@ -60,13 +59,19 @@ namespace HashTester
                 if (checkBoxSHA512.Checked) algorithm.Add(HashingAlgorithm.SHA512);
                 if (checkBoxRipeMD160.Checked) algorithm.Add(HashingAlgorithm.RIPEMD160);
                 if (checkBoxCRC32.Checked) algorithm.Add(HashingAlgorithm.CRC32);                
-                mainForm.ProcessingHash(textHashSimple.Lines, algorithm.ToArray(), listBoxLog); //processes all the stuff
+                try
+                {
+                    Form1.ProcessingHash(textHashSimple.Lines, algorithm.ToArray(), listBoxLog); //processes all the stuff
+                }
+                finally
+                {
+                    Settings.OutputStyleIncludeHashAlgorithm = previousIncludeHashAlgorithm; //Returns the settings to their original state (also after an exception)
+                }
 
-                Settings.OutputStyleIncludeHashAlgorithm = previousIncludeHashAlgorithm; //Returns the settings to their original state
             }
             else
             {
-                MessageBox.Show(Languages.Translate(Languages.L.PleaseChooseAtLeastOneAlgorithm), Languages.Translate(Languages.L.Warning), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(Languages.Translate(Languages.L.PleaseChooseAtLeastOneAlgorithm), Languages.Translate(Languages.L.Warning), MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 
@@ -94,13 +99,19 @@ namespace HashTester
                 if (checkBoxSHA512.Checked) algorithms.Add(HashingAlgorithm.SHA512);
                 if (checkBoxRipeMD160.Checked) algorithms.Add(HashingAlgorithm.RIPEMD160);
                 if (checkBoxCRC32.Checked) algorithms.Add(HashingAlgorithm.CRC32);               
-                mainForm.ProcessingHashTXTInput(algorithms.ToArray(), listBoxLog); // Processes all the stuff
+                try
+                {
+                    Form1.ProcessingHashTXTInput(algorithms.ToArray(), listBoxLog); // Processes all the stuff
+                }
+                finally
+                {
+                    Settings.OutputStyleIncludeHashAlgorithm = previousIncludeHashAlgorithm; // Returns the settings to their original state (also after an exception)
+                }
 
-                Settings.OutputStyleIncludeHashAlgorithm = previousIncludeHashAlgorithm; // Returns the settings to their original state
             }
             else
             {
-                MessageBox.Show(Languages.Translate(Languages.L.PleaseChooseAtLeastOneAlgorithm), Languages.Translate(Languages.L.Warning), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(Languages.Translate(Languages.L.PleaseChooseAtLeastOneAlgorithm), Languages.Translate(Languages.L.Warning), MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 

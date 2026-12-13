@@ -181,6 +181,7 @@ namespace HashTester
             // hashSelector
             // 
             this.hashSelector.Dock = System.Windows.Forms.DockStyle.Fill;
+            this.hashSelector.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList;
             this.hashSelector.FormattingEnabled = true;
             this.hashSelector.Items.AddRange(new object[] {
             "MD5",

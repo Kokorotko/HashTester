@@ -125,7 +125,7 @@ namespace HashTester
                 darkMode.Checked = true;
                 Settings.VisualMode = VisualModeEnum.Dark;
                 //Settings.SaveSettings();
-                FormManagement.SetUpFormTheme(form);
+                FormManagement.ReloadAllForms(false, true, false);
             };
 
             #endregion
@@ -303,11 +303,12 @@ namespace HashTester
             #region DoNotRemindUpdate
 
             var doNotRemindUpdate = new ToolStripMenuItem(Languages.Translate(Languages.L.DoNotRemindMeAboutUpdatesAtStartup));
+            doNotRemindUpdate.Checked = !Settings.RemindUpdate; //Checked = the user does not want to be reminded
 
             doNotRemindUpdate.Click += (s, e) =>
             {
-                doNotRemindUpdate.Checked = !doNotRemindUpdate.Checked;
                 Settings.RemindUpdate = !Settings.RemindUpdate;
+                doNotRemindUpdate.Checked = !Settings.RemindUpdate;
             };
 
             #endregion
@@ -315,10 +316,11 @@ namespace HashTester
             #region UseLogFile
 
             var showLog = new ToolStripMenuItem(Languages.Translate(Languages.L.ShowLogInListbox));
+            showLog.Checked = Settings.ShowLog;
             showLog.Click += (s, e) =>
             {
-                showLog.Checked = !showLog.Checked;
                 Settings.ShowLog = !Settings.ShowLog;
+                showLog.Checked = Settings.ShowLog;
             };
 
             #endregion
@@ -331,8 +333,14 @@ namespace HashTester
                 var result = MessageBox.Show(Languages.Translate(Languages.L.AreYouSureYouWantToResetAllSettings), Languages.Translate(Languages.L.ResetAllSettings), MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
                 if (result == DialogResult.Yes)
                 {
+                    string languageBeforeReset = Settings.SelectedLanguage;
                     Settings.ResetSettings();
-                    FormManagement.ReloadAllForms(true, true, true);
+                    if (Settings.SelectedLanguage != languageBeforeReset)
+                    {
+                        FormManagement.FormTagGiver(form); //Same order as when a language is changed in the menu
+                        Languages.LoadDictionary(Settings.SelectedLanguage);
+                    }
+                    FormManagement.ReloadAllForms(true, true, true); //Rebuilds the menus from the settings right away
                 }
             };
 
@@ -367,6 +375,8 @@ namespace HashTester
                     listBox, txtFile, messageBox,
                     includeOriginal, includeNumber, includeAlgorithm, includeSaltPepper, includeAll, useSalt, usePepper
                 );
+                doNotRemindUpdate.Checked = !Settings.RemindUpdate;
+                showLog.Checked = Settings.ShowLog;
             };
             #endregion
 
@@ -443,8 +453,15 @@ namespace HashTester
         /// <param name="form"></param>
         public static void ReloadStripMenu(Form form)
         {
+            MenuStrip oldMenu = null;
+            foreach (Control c in form.Controls)
+            {
+                if (c is MenuStrip) { oldMenu = (MenuStrip)c; break; }
+            }
+            System.Drawing.Font baseMenuFont = FontScaling.TakeBaseFont(form, oldMenu); //The new menu is scaled from the same original font
             RemoveStripMenu(form);
             LoadStripMenu(form);
+            FontScaling.RegisterControl(form, form.MainMenuStrip, baseMenuFont);
         }
 
         /// <summary>

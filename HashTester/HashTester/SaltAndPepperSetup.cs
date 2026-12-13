@@ -82,6 +82,7 @@ namespace HashTester
         /// <param name="e"></param>
         private void textBoxGenerate_Click(object sender, EventArgs e)
         {
+            if (!ValidateInput()) return;
             if (textBoxHashID.Text != "")
             {
                 if (CheckHashID(textBoxHashID.Text))
@@ -123,7 +124,7 @@ namespace HashTester
                 generateSalt = radioButtonSaltGen.Checked;
                 if (generateSalt)
                 {
-                    lenghtSalt = int.Parse(textBoxSaltLenght.Text);
+                    int.TryParse(textBoxSaltLenght.Text, out lenghtSalt); //Already validated when the dialog was confirmed
                     ownSalt = null;
                 }
                 else
@@ -139,7 +140,7 @@ namespace HashTester
                 generatePepper = radioButtonPepperGen.Checked;
                 if (generatePepper)
                 {
-                    lenghtPepper = int.Parse(textBoxPepperLenght.Text);
+                    int.TryParse(textBoxPepperLenght.Text, out lenghtPepper); //Already validated when the dialog was confirmed
                     ownPepper = null;
                 }
                 else
@@ -154,6 +155,35 @@ namespace HashTester
         }
    
         #region HashID
+        /// <summary>
+        /// Max length of generated salt/pepper
+        /// </summary>
+        private const int MaxGeneratedLenght = 1000;
+
+        /// <summary>
+        /// Checks lengths of generated salt/pepper and the hashID (it is used as a file name and in nameTable.txt)
+        /// </summary>
+        /// <returns>True if everything is fine, otherwise shows a warning</returns>
+        private bool ValidateInput()
+        {
+            bool valid = true;
+            if (groupBoxSalt.Enabled && radioButtonSaltGen.Checked)
+            {
+                if (!int.TryParse(textBoxSaltLenght.Text, out int saltLenght) || saltLenght <= 0 || saltLenght > MaxGeneratedLenght) valid = false;
+            }
+            if (groupBoxPepper.Enabled && radioButtonPepperGen.Checked)
+            {
+                if (!int.TryParse(textBoxPepperLenght.Text, out int pepperLenght) || pepperLenght <= 0 || pepperLenght > MaxGeneratedLenght) valid = false;
+            }
+            string hashID = textBoxHashID.Text;
+            if (hashID.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || hashID.Contains("==") || hashID == "null") valid = false; //"null" means no hashID in nameTable.txt
+            if (!valid)
+            {
+                MessageBox.Show(Languages.Translate(Languages.L.PleaseEnterValidValues), Languages.Translate(Languages.L.Warning), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            return valid;
+        }
+
         /// <summary>
         /// Trying to find a name for a hash that isnt already used
         /// </summary>
@@ -209,12 +239,8 @@ namespace HashTester
             string path = Path.Combine(Settings.DirectoryToHashData, hashID + ".txt");
             if (File.Exists(path))
             {                
-                if (MessageBox.Show(Languages.Translate(Languages.L.DoYouReallyWantToOverrideAnotherHashIdYouCouldLoseData), Languages.Translate(Languages.L.Warning), MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) == DialogResult.OK)
-                {
-                    File.Delete(path);
-                    return true;
-                }
-                return false;
+                //The old file is overwritten later, when the new salt is saved. Deleting it here would lose it even if the dialog is cancelled afterwards
+                return MessageBox.Show(Languages.Translate(Languages.L.DoYouReallyWantToOverrideAnotherHashIdYouCouldLoseData), Languages.Translate(Languages.L.Warning), MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) == DialogResult.OK;
             }
             else return true;
         }

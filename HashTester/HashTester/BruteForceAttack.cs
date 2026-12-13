@@ -104,10 +104,12 @@ namespace HashTester
         {
             get
             {
-                if (NumberOfAllPossibleCombinations == 0) return 0;
-                int progress = (int)(Attempts / NumberOfAllPossibleCombinations * 100);
-                if (progress > 0 && progress <= 100) return progress;
-                else return 0;
+                BigInteger total = NumberOfAllPossibleCombinations;
+                if (total <= 0) return 0;
+                double progress = (double)Attempts * 100.0 / (double)total; //BigInteger division would round down to 0
+                if (double.IsNaN(progress) || progress < 0) return 0;
+                if (progress > 100) return 100;
+                return (int)progress;
             }
         }
 
@@ -241,7 +243,7 @@ namespace HashTester
             if (useSpecialChars)
             {
                 // Add special characters
-                string specialChars = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
+                string specialChars = " !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"; //33 chars (with space), same as the 33 allocated above
                 foreach (char c in specialChars)
                 {
                     charSet[index++] = c;
@@ -280,20 +282,27 @@ namespace HashTester
             Console.WriteLine("PasswordBruteForce");
             BigInteger index = 0;
             BigInteger currentLenghtIndex = 0; //if variable lenght is false, this and index are the same value
-            if (usableChars == null || usableChars.Length == 0) usableChars = SelectAllUsableChars(true, true, true, true); // Restart with all chars
+            if (usableChars == null) usableChars = SelectAllUsableChars(true, true, true, true); // Never set ==> use all chars
+            if (usableChars.Length == 0) //User unchecked every character set
+            {
+                if (!useMultiThreading) ShowNoCharacterSetWarning();
+                return Task.FromResult(false);
+            }
+            userHashInput = (userHashInput ?? "").Trim().ToLowerInvariant(); //Hasher returns lowercase hex
             bool variablePasswordLenght = (userPasswordLenght == 0);
             if (!useMultiThreading)
             {
                 ResetValue();
                 stopwatch.Start();
+                NumberOfAllPossibleCombinations = CalculateAllPossibleCombinations(variablePasswordLenght, userPasswordLenght); //Needed for Progress
             }
-
-            useMaxAttempts = userMaxAttempts > 0;
+            maxAttempts = userMaxAttempts;
+            useMaxAttempts = maxAttempts > 0;
             int currentLength = variablePasswordLenght ? 1 : userPasswordLenght;
             bool checkedAllPossibleCombinations = false;
             BigInteger allCombinationsForCurrentLenghtIndex = CalculateAllPossibleCombinations(false, currentLength);
             //Console.WriteLine("All Possible Combinations in BruteForce: " + NumberOfAllPossibleCombinations);
-
+            index = startIndex;
             bool useStopTimer = true;
             if (timeToStopTimer == 0) useStopTimer = false;
 
@@ -311,7 +320,7 @@ namespace HashTester
                         token.Cancel();
                     }
                 }
-
+                currentLenghtIndex++;
                 //Move to next lenght
                 if (variablePasswordLenght)
                 {
@@ -324,7 +333,7 @@ namespace HashTester
                 }
 
                 //Check if the thread is done with checking all possible combinations
-                if (index == endIndex)
+                if (index >= endIndex)
                 {
                     if (currentLength >= MaximumLenghtForBruteForce)
                     {
@@ -380,6 +389,12 @@ namespace HashTester
         bool variablePasswordLenght,
         BigInteger timeToStopTimer)
         {
+            if (usableChars == null) usableChars = SelectAllUsableChars(true, true, true, true); // Never set ==> use all chars
+            if (usableChars.Length == 0) //User unchecked every character set
+            {
+                ShowNoCharacterSetWarning();
+                return;
+            }
             ResetValue();
             //Console.WriteLine("BruteForceAttackMultiThread started.");
             int maxThreads = FormManagement.NumberOfThreadsToUse();
@@ -411,7 +426,7 @@ namespace HashTester
                         threadID,
                         maxThreads,
                         userHashInput,
-                        maxAttempts,
+                        userMaxAttempts,
                         userPasswordLenght,
                         timeToStopTimer,
                         startIndex,
@@ -429,6 +444,14 @@ namespace HashTester
             await Task.WhenAll(allTasks);
             stopwatch.Stop();
             Console.WriteLine("All Threads are done.");
+        }
+
+        /// <summary>
+        /// Tells the user that there are no characters to try
+        /// </summary>
+        private static void ShowNoCharacterSetWarning()
+        {
+            System.Windows.Forms.MessageBox.Show(Languages.Translate(Languages.L.PleaseEnterValidValues), Languages.Translate(Languages.L.Warning), System.Windows.Forms.MessageBoxButtons.OK, System.Windows.Forms.MessageBoxIcon.Warning);
         }
 
         /// <summary>

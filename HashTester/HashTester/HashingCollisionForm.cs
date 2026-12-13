@@ -7,6 +7,7 @@
 
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -40,6 +41,7 @@ namespace HashTester
         volatile string textCollision02 = "";
         long maxAttempts = 0; //Limit for attempts
         long attempts = 0;
+        ConcurrentDictionary<string, string> seenHashes = new ConcurrentDictionary<string, string>(); //hash ==> text, shared by all threads (lookup is O(1))
         long numberOfAttempsInLastUpdate = 0; //The time is 16ms
         Stopwatch stopwatch = new Stopwatch();
         private Timer timeToFindCollision = new Timer();
@@ -77,6 +79,16 @@ namespace HashTester
             stopHashing = true;
         }
 
+        /// <summary>
+        /// Stops the worker threads when the window is closed
+        /// </summary>
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            stopHashing = true; //The threads would keep running and Invoke() on a closed form
+            timeToFindCollision.Stop();
+            base.OnFormClosing(e);
+        }
+
         #endregion
 
         #region CollisionGenerator3000
@@ -88,15 +100,19 @@ namespace HashTester
         /// <param name="e"></param>
         private async void buttonGenerateCollision_Click(object sender, EventArgs e)
         {
-            //Timer for UI update
+            int rngTextLenght = (int)numericUpDown2.Value;
+            if (rngTextLenght <= 0) //An empty text cannot collide with anything, the search would never end
+            {
+                MessageBox.Show(Languages.Translate(Languages.L.PleaseEnterValidValues), Languages.Translate(Languages.L.Warning), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            //Timer for UI update (Tick handler is added once in Load)
             timeToFindCollision.Interval = Settings.UpdateUIms; //Sets up timer
-            timeToFindCollision.Tick += (s, args) => UpdateTimerLabel();
             ResetValues();
             timeToFindCollision.Start();
             TurnOffUI(this);
             maxAttempts = (long)numericUpDown1.Value;
             if (maxAttempts > 0 && Settings.ShowLog) listBoxLog.Items.Add(Languages.Translate(Languages.L.AttemptsLimit) + ": " + maxAttempts); 
-            int rngTextLenght = (int)numericUpDown2.Value;
             switch (hashSelector.SelectedIndex)
             {
                 case 0: algorithm = Hasher.HashingAlgorithm.CRC32; break;
@@ -137,6 +153,9 @@ namespace HashTester
             }
             await Task.WhenAll(allTasks);
             stopwatch.Stop();
+            if (IsDisposed) return; //The window was closed while the threads were running
+            UpdateTimerLabel(); //Final numbers
+            timeToFindCollision.Stop(); //Otherwise it ticks forever
             TurnOnUI(this);
             if (foundCollision) 
             {                
@@ -209,7 +228,6 @@ namespace HashTester
         /// <param name="useHexForOutput"></param>
         private void CollisionThread(int threadNumber, Hasher.HashingAlgorithm algorithm, long maxAttempts, int length, bool useHexForOutput)
         {
-            attempts = 0;        
             if (GenerateCollision(threadNumber, algorithm, length, maxAttempts, useHexForOutput, out string collision01, out string collision02))
             {
                 //Console.WriteLine("Le " + threadNumber + " found collision");
@@ -217,7 +235,7 @@ namespace HashTester
                 textCollision02 = collision02;
                 foundCollision = true;
             }
-            else stopHashing = true;
+            else if (!attemptsRanOut && !foundCollision) stopHashing = true; //Failed ==> stop the others, but running out of attempts is not a cancel
             //Console.WriteLine("Le " + threadNumber + " has ended.");
         }
 
@@ -238,20 +256,18 @@ namespace HashTester
             {
                 collision1 = "";
                 collision2 = "";
-                List<string> hashedList = new List<string>();
-                List<string> textList = new List<string>();
+                ConcurrentDictionary<string, string> seen = seenHashes; //Shared by all threads, so collisions between threads are found too
                 //Random random = new Random((int)(DateTime.Now.Ticks * threadNumber)); old RNG
 
                 while (!foundCollision && !stopHashing && !attemptsRanOut)
                 {
-                    Interlocked.Increment(ref attempts);
+                    long currentAttempt = Interlocked.Increment(ref attempts);
                     string randomText = GenerateRandomString(length);
                     string hashedValue = hasher.Hash(randomText, algorithm);
 
-                    if (hashedList.Contains(hashedValue))
+                    if (!seen.TryAdd(hashedValue, randomText)) //The hash is already known
                     {
-                        int collisionIndex = hashedList.IndexOf(hashedValue);
-                        collision1 = textList[collisionIndex];
+                        collision1 = seen[hashedValue];
                         collision2 = randomText;
 
                         if (collision1 != collision2)
@@ -267,13 +283,8 @@ namespace HashTester
                             return true;
                         }
                     }
-                    else
-                    {
-                        hashedList.Add(hashedValue);
-                        textList.Add(randomText);
-                    }
 
-                    if (maxAttempts > 0 && Interlocked.Read(ref attempts) >= maxAttempts)
+                    if (maxAttempts > 0 && currentAttempt >= maxAttempts)
                     {
                         attemptsRanOut = true;
                         return false;
@@ -302,7 +313,7 @@ namespace HashTester
             char[] result = new char[length];
             for (int i = 0; i < length; i++)
             {
-                result[i] = (char)random.Next(0, 256); 
+                result[i] = (char)random.Next(33, 127); //Printable ASCII only (\r, \n and control chars break the saved file and the log)
             }
             return new string(result);
         }
@@ -425,13 +436,14 @@ namespace HashTester
             if (MessageBox.Show(Languages.Translate(Languages.L.WouldYouLikeToSaveCollisionToATxtFile), Languages.Translate(Languages.L.Confirmation), MessageBoxButtons.OKCancel, MessageBoxIcon.Question) == DialogResult.OK)
             {
                 string path = Path.GetFullPath(Settings.DirectoryPathToCollisions);
+                Directory.CreateDirectory(path); //Does nothing if it exists
                 string path2 = "";
                 bool foundName = false;
                 int number = 1;
                 //Finding name
                 while (!foundName)
                 {
-                    if (!File.Exists(path + algorithm.ToString() + "-" + number + ".txt"))
+                    if (!File.Exists(Path.Combine(path, algorithm.ToString() + "-" + number + ".txt")))
                     {
                         foundName = true;
                         path2 = algorithm.ToString() + "-" + number + ".txt";
@@ -439,21 +451,34 @@ namespace HashTester
                     else number++;
                 }
                 //Writing Results
-                using (StreamWriter writer = new StreamWriter(path + path2))
+                using (StreamWriter writer = new StreamWriter(Path.Combine(path, path2)))
                 {
                     writer.WriteLine("Algorithm=" + algorithm.ToString());
                     writer.WriteLine("<STRING>");
                     writer.WriteLine(collisionText01);
                     writer.WriteLine(collisionText02);
                     writer.WriteLine("<HEX>");
-                    writer.WriteLine(FormManagement.ConvertStringToHex(collisionText01));
-                    writer.WriteLine(FormManagement.ConvertStringToHex(collisionText02));
+                    writer.WriteLine(ToUtf8Hex(collisionText01)); //The hash is made from UTF-8 bytes
+                    writer.WriteLine(ToUtf8Hex(collisionText02));
                     writer.WriteLine("<HASH>");
                     writer.WriteLine("hash1: " + hasher.Hash(collisionText01, algorithm));
                     writer.WriteLine("hash2: " + hasher.Hash(collisionText02, algorithm));
                 }
             }
             MessageBox.Show(message, Languages.Translate(Languages.L.CollisionFound), MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        /// <summary>
+        /// Hex of the UTF-8 bytes of a text (the same bytes that are hashed)
+        /// </summary>
+        private static string ToUtf8Hex(string text)
+        {
+            StringBuilder hexBuilder = new StringBuilder();
+            foreach (byte b in Encoding.UTF8.GetBytes(text))
+            {
+                hexBuilder.AppendFormat("{0:x2}", b);
+            }
+            return hexBuilder.ToString();
         }
 
         #endregion     
@@ -516,6 +541,7 @@ namespace HashTester
             //StripMenu.LoadStripMenu(this);
             #region Languages
             this.Name = Languages.Translate(Languages.L.CollisionFinder);
+            this.Text = Languages.Translate(Languages.L.CollisionFinder); //Window title (Name is not shown)
             buttonCheckCollision.Text = Languages.Translate(Languages.L.CheckCollision);
             buttonGenerateCollision.Text = Languages.Translate(Languages.L.GenerateACollision);            
             buttonAbort.Text = Languages.Translate(Languages.L.CancelTheProcess);
@@ -536,9 +562,10 @@ namespace HashTester
             #endregion
             FormManagement.LoadForm(this); 
             hashSelector.SelectedIndex = 0;
+            timeToFindCollision.Tick += (timerSender, timerArgs) => UpdateTimerLabel(); //Added once (it was added at every click before)
             //Checks if the info file exists
             string path = Settings.DirectoryPathToCollisions;
-            if (!File.Exists(path + "_collisionInfo.txt")) Settings.InitialFolderChecker();
+            if (!File.Exists(Path.Combine(path, "_collisionInfo.txt"))) Settings.InitialFolderChecker();
         }
 
         /// <summary>
@@ -551,7 +578,7 @@ namespace HashTester
             try
             {
                 if (listBoxLog.SelectedItem != null) Clipboard.SetText(listBoxLog.SelectedItem.ToString());
-                else MessageBox.Show(Languages.Translate(Languages.L.PleaseSelectAnItemFromTheLogListboxBeforeCopying), "Info", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                else MessageBox.Show(Languages.Translate(Languages.L.PleaseSelectAnItemFromTheLogListboxBeforeCopying), Languages.Translate(Languages.L.Info), MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (System.Runtime.InteropServices.ExternalException)
             {
@@ -577,6 +604,7 @@ namespace HashTester
             stopHashing = false;
             foundCollision = false;
             attemptsRanOut = false;
+            seenHashes = new ConcurrentDictionary<string, string>();
             textCollision01 = "";
             textCollision02 = "";
             maxAttempts = 0;

@@ -111,7 +111,7 @@ namespace HashTester
         /// </summary>
         private void ResetValue()
         {
-            logOutput.Clear();
+            lock (logOutput) { logOutput.Clear(); }
             stopwatch.Reset();
             LinesInTXT = 0;
             CurrentLine = 0;
@@ -145,15 +145,15 @@ namespace HashTester
         public void MultiplePasswordBreaker(string fullPathToTXT, string[] hashes, Hasher.HashingAlgorithm hashingAlgorithm)
         {
             ResetValue();
-            using (StreamReader reader = new StreamReader(fullPathToTXT))
+            ResetVar(hashes.Count()); //Before anything can fail, so the result arrays always match the input
+            hashes = hashes.Select(h => (h ?? "").Trim().ToLowerInvariant()).ToArray(); //Hasher returns lowercase hex
+            try
             {
-                try
-                {                   
+                using (StreamReader reader = new StreamReader(fullPathToTXT)) //Missing or locked file is caught below
+                {
                     Hasher hasher = new Hasher();
                     LinesInTXT = CountNumberOfLinesInFile(fullPathToTXT);
                     stopwatch.Start();
-                    //Set Up
-                    ResetVar(hashes.Count());
                     //read the file
                     while (!reader.EndOfStream && !UserAbandoned)
                     {
@@ -170,7 +170,7 @@ namespace HashTester
                                     lineFoundMatch[i] = CurrentLine;
                                     foundMatch[i] = true;
                                     foundPassword[i] = "'" + line + "' (" + tempHash + ")";
-                                    logOutput.Add(Languages.Translate(Languages.L.Found) + " " + FoundPassword[i] +  " " + Languages.Translate(Languages.L.OnLine) + ": " + CurrentLine);
+                                    lock (logOutput) { logOutput.Add(Languages.Translate(Languages.L.Found) + " " + FoundPassword[i] +  " " + Languages.Translate(Languages.L.OnLine) + ": " + CurrentLine); }
                                     if (Array.TrueForAll(FoundMatch, value => value)) //If every bool in array is true ==> found all passwords
                                     {
                                         stopwatch.Stop();
@@ -183,12 +183,12 @@ namespace HashTester
                     //didnt find the password
                     stopwatch.Stop();
                 }
-                catch (Exception ex)
-                {
-                    MessageBox.Show(Languages.Translate(Languages.L.AnErrorHasOccuredInTheProgram) + Environment.NewLine + ex.Message, Languages.Translate(Languages.L.Error), MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    stopwatch.Stop();
-                    return;
-                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(Languages.Translate(Languages.L.AnErrorHasOccuredInTheProgram) + Environment.NewLine + ex.Message, Languages.Translate(Languages.L.Error), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                stopwatch.Stop();
+                return;
             }
         }
 
@@ -200,11 +200,11 @@ namespace HashTester
         public void MultiplePasswordFinder(string fullPathToTXT, string[] passwords)
         {
             ResetValue();
-            using (StreamReader reader = new StreamReader(fullPathToTXT))
+            ResetVar(passwords.Count()); //Before anything can fail, so the result arrays always match the input
+            try
             {
-                try
+                using (StreamReader reader = new StreamReader(fullPathToTXT)) //Missing or locked file is caught below
                 {
-                    ResetVar(passwords.Count());
                     stopwatch.Start();
                     LinesInTXT = CountNumberOfLinesInFile(fullPathToTXT);
                     while (!reader.EndOfStream && !UserAbandoned)
@@ -220,7 +220,7 @@ namespace HashTester
                                     lineFoundMatch[i] = CurrentLine;
                                     foundMatch[i] = true;
                                     foundPassword[i] = line;
-                                    logOutput.Add(Languages.Translate(Languages.L.Found) + " " + FoundPassword[i] + " " + Languages.Translate(Languages.L.OnLine) + ": " + CurrentLine);
+                                    lock (logOutput) { logOutput.Add(Languages.Translate(Languages.L.Found) + " " + FoundPassword[i] + " " + Languages.Translate(Languages.L.OnLine) + ": " + CurrentLine); }
                                     if (Array.TrueForAll(FoundMatch, value => value)) //If every bool in array is true ==> found all passwords
                                     {
                                         stopwatch.Stop();
@@ -232,12 +232,12 @@ namespace HashTester
                     }
                     stopwatch.Stop();
                 }
-                catch (Exception ex)
-                {
-                    MessageBox.Show(Languages.Translate(Languages.L.AnErrorHasOccuredInTheProgram) + Environment.NewLine + ex.Message, Languages.Translate(Languages.L.Error), MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    stopwatch.Stop();
-                    return;
-                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(Languages.Translate(Languages.L.AnErrorHasOccuredInTheProgram) + Environment.NewLine + ex.Message, Languages.Translate(Languages.L.Error), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                stopwatch.Stop();
+                return;
             }
         }
 

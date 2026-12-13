@@ -44,12 +44,49 @@ namespace HashTester
                 }
             }
 
-            if (mainDictionary.TryGetValue(key, out var value))
+            string text = LookUp(key);
+            if (text != null)
             {
-                return value;
+                return text;
             }
             Console.WriteLine($"!WARNING! Missing translation for: {key}");
             return $"Missing translation: {key}";
+        }
+
+        /// <summary>
+        /// Returns translation for the key, or the fallback text when the key is missing in the language files
+        /// </summary>
+        public static string TranslateOrDefault(string key, string fallback)
+        {
+            if (mainDictionary == null) LoadDictionary(currentlyUsedLanguage);
+            return LookUp(key) ?? fallback;
+        }
+
+        private static Dictionary<string, string> englishDictionary;
+
+        /// <summary>
+        /// Looks the key up in the selected language, then in English. Returns null if it is nowhere.
+        /// </summary>
+        private static string LookUp(string key)
+        {
+            if (mainDictionary != null && mainDictionary.TryGetValue(key, out var value))
+            {
+                return value;
+            }
+            if (englishDictionary == null)
+            {
+                try
+                {
+                    string pathToEnglish = Path.Combine(Settings.DirectoryToLanguages, "English.json");
+                    if (File.Exists(pathToEnglish)) englishDictionary = JsonConvert.DeserializeObject<Dictionary<string, string>>(File.ReadAllText(pathToEnglish, Encoding.UTF8));
+                }
+                catch (Exception)
+                {
+                    //Broken English file, there is nothing else to fall back to
+                }
+                if (englishDictionary == null) englishDictionary = new Dictionary<string, string>(); //Do not try again
+            }
+            return englishDictionary.TryGetValue(key, out var englishValue) ? englishValue : null;
         }
 
         /// <summary>
@@ -69,6 +106,11 @@ namespace HashTester
                 return Translate(enumValue);
             }
 
+            string text = LookUp(tag); //Key can exist in the language file even if it is not in the enum
+            if (text != null)
+            {
+                return text;
+            }
             Console.WriteLine($"!WARNING! Invalid enum key: {tag}");
             return $"Invalid key: {tag}";
         }
@@ -100,7 +142,8 @@ namespace HashTester
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Error loading translation for: " + nameOfLanguage + Environment.NewLine + ex.Message, Languages.Translate(Languages.L.Error) ,MessageBoxButtons.OK,MessageBoxIcon.Error);
+                LoadDictionary("English"); //Fallback to English if loading fails
+                MessageBox.Show("Error loading translation for: " + nameOfLanguage + Environment.NewLine + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return false;
             }
         }

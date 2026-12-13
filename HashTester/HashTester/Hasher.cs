@@ -10,19 +10,27 @@ using Force.Crc32;
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.IO.Hashing;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-using static System.Net.Mime.MediaTypeNames;
 
 namespace HashTester
 {
     public class Hasher
     {
         private const uint sizeOfBufferOfBlocks = 8192; //8KB buffer for reading file in blocks for checksum calculation, can be adjusted for performance
+
+        /// <summary>
+        /// Max length of pepper that CheckPepper is willing to brute force (256^n candidates)
+        /// </summary>
+        public const int MaxPepperLengthToCheck = 3;
+
+        /// <summary>
+        /// True if the last IsUsingSaltAndPepper call ended because the user cancelled the Salt and Pepper dialog
+        /// </summary>
+        public bool LastSaltPepperDialogCancelled { get; private set; }
         public enum HashingAlgorithm
         {
             MD5,
@@ -424,7 +432,7 @@ namespace HashTester
             using (MD5 md5 = MD5.Create())
             {
                 byte[] hashBytes = md5.ComputeHash(bytes);
-                return BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant(); //returns as AA-BB-CC we need aabbcc
+                return BitConverter.ToString(hashBytes).Replace("-", "").ToLowerInvariant(); //returns as AA-BB-CC we need aabbcc
             }
         }
 
@@ -737,7 +745,7 @@ namespace HashTester
         {
             byte[] data = Encoding.UTF8.GetBytes(text);
             uint crc = Crc32Algorithm.Compute(data);
-            return BitConverter.GetBytes(crc);
+            return CrcToBigEndianBytes(crc);
         }
 
         /// <summary>
@@ -748,11 +756,19 @@ namespace HashTester
         byte[] HashCRC32Bytes(byte[] data)
         {
             uint crc = Crc32Algorithm.Compute(data);
-            return BitConverter.GetBytes(crc);
+            return CrcToBigEndianBytes(crc);
         }
 
         #endregion
         
+        /// <summary>
+        /// Converts CRC32 to bytes in the same (big-endian) order as its hex text form
+        /// </summary>
+        static byte[] CrcToBigEndianBytes(uint crc)
+        {
+            return new byte[] { (byte)(crc >> 24), (byte)(crc >> 16), (byte)(crc >> 8), (byte)crc };
+        }
+
         /// <summary>
         /// Generates random salt based on lenght
         /// </summary>
@@ -760,6 +776,7 @@ namespace HashTester
         /// <returns></returns>
         public string GenerateSalt(int length)
         {
+            if (length <= 0) return string.Empty;
             byte[] salt = new byte[length];  //1 byte is converted to 2 hexadecimal char
             using (RandomNumberGenerator rng = RandomNumberGenerator.Create()) { rng.GetBytes(salt); }
             return (BitConverter.ToString(salt).Replace("-", "").ToLowerInvariant()).Substring(0, length); //Returns only half of the string
@@ -772,6 +789,7 @@ namespace HashTester
         /// <returns></returns>
         public string GeneratePepper(int length)
         {
+            if (length <= 0) return string.Empty;
             byte[] salt = new byte[length]; //1 byte is converted to 2 hexadecimal char
             using (RandomNumberGenerator rng = RandomNumberGenerator.Create()) { rng.GetBytes(salt); }
             return (BitConverter.ToString(salt).Replace("-", "").ToLowerInvariant()).Substring(0, length); //Returns only half of the string
@@ -1052,9 +1070,9 @@ namespace HashTester
                     while (!reader.EndOfStream)
                     {
                         string line = reader.ReadLine();
-                        string[] splitLine = line.Split(new string[] { "==" }, StringSplitOptions.RemoveEmptyEntries);
-                        if (splitLine[0] == "salt") salt = splitLine[1];
-                        if (splitLine[0] == "pepperLength") pepperLenght = int.Parse(splitLine[1]);
+                        //Everything after the first "==" is the value (salt can contain "==" itself)
+                        if (line.StartsWith("salt==")) salt = line.Substring("salt==".Length);
+                        else if (line.StartsWith("pepperLength==") && int.TryParse(line.Substring("pepperLength==".Length), out int parsedLength)) pepperLenght = parsedLength;
                     }
                 }
             }
@@ -1063,9 +1081,11 @@ namespace HashTester
                 MessageBox.Show(Languages.Translate(Languages.L.ThisHashidFileDoesNotExist), Languages.Translate(Languages.L.Warning), MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-
+                salt = null;
+                pepperLenght = -1;
+                MessageBox.Show(Languages.Translate(Languages.L.CouldNotReadTheContentsOfThisFile) + Environment.NewLine + ex.Message, Languages.Translate(Languages.L.Error), MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
@@ -1084,6 +1104,7 @@ namespace HashTester
             pepper = "";
             isSaltUsed = false;
             isPepperUsed = false;
+            LastSaltPepperDialogCancelled = false;
             if (Settings.UseSalt || Settings.UsePepper)
             {
                 using (SaltAndPepperSetup saltAndPepperQuestion = new SaltAndPepperSetup())
@@ -1127,11 +1148,12 @@ namespace HashTester
                         }
                         if (isSaltUsed || isPepperUsed)
                         {
-                            SaveSalt(hashID, salt, pepper.Length);
+                            if (!String.IsNullOrEmpty(hashID)) SaveSalt(hashID, salt, pepper.Length);
                             return true;
                         }
                         else return false;
                     }
+                    LastSaltPepperDialogCancelled = true;
                     return false; //Dialog Canceled
                 }
             }
@@ -1153,6 +1175,7 @@ namespace HashTester
             hashID = "";
             salt = "";
             pepper = "";
+            LastSaltPepperDialogCancelled = false;
             if (useSalt || usePepper)
             {
                 using (SaltAndPepperSetup saltAndPepperQuestion = new SaltAndPepperSetup(useSalt, usePepper))
@@ -1191,9 +1214,11 @@ namespace HashTester
                         {
                             pepper = ownPepper;
                         }
-                        SaveSalt(hashID, salt, pepper.Length);
+                        if (String.IsNullOrEmpty(salt) && String.IsNullOrEmpty(pepper)) return false; //Nothing was entered or generated
+                        if (!String.IsNullOrEmpty(hashID)) SaveSalt(hashID, salt, pepper.Length);
                         return true; //Everything is fine
                     }
+                    LastSaltPepperDialogCancelled = true;
                     return false; //Dialog Canceled
                 }
             }
@@ -1216,6 +1241,7 @@ namespace HashTester
             hashID = "";
             salt = "";
             pepper = "";
+            LastSaltPepperDialogCancelled = false;
             if (useSalt || usePepper)
             {
                 using (SaltAndPepperSetup saltAndPepperQuestion = new SaltAndPepperSetup(useSalt, usePepper, customHashID))
@@ -1253,9 +1279,11 @@ namespace HashTester
                         {
                             pepper = ownPepper;
                         }
-                        SaveSalt(hashID, salt, pepper.Length);
+                        if (String.IsNullOrEmpty(salt) && String.IsNullOrEmpty(pepper)) return false; //Nothing was entered or generated
+                        if (!String.IsNullOrEmpty(hashID)) SaveSalt(hashID, salt, pepper.Length);
                         return true; //Everything is fine
                     }
+                    LastSaltPepperDialogCancelled = true;
                     return false; //Dialog Canceled
                 }
             }
@@ -1276,7 +1304,7 @@ namespace HashTester
         {
             pepper = "";
 
-            if (length <= 0)
+            if (length <= 0 || length > MaxPepperLengthToCheck) //256^n candidates, longer pepper would take forever (and overflow)
             {
                 return false;
             }

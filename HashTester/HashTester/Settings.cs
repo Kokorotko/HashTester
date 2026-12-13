@@ -7,6 +7,7 @@
  */
 
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using System;
 using System.IO;
 using System.Windows.Forms;
@@ -33,7 +34,7 @@ namespace HashTester
         private static string selectedLanguage;
         private static bool remindUpdate;
         private static bool showLog;
-        private static DateTime githubRequestAPI = DateTime.Now;
+        private static DateTime githubRequestAPI = DateTime.MinValue; //Never checked => the first start checks for updates
         private static bool isFileSettingsUsed = false;
         #endregion
 
@@ -299,6 +300,10 @@ namespace HashTester
             UseSalt = false;
             UsePepper = false;
             RemindUpdate = true;
+            ThreadsUsagePercentage = 50; //Same as the Default button in ThreadsForm
+            UpdateUIms = 32; //around 30fps
+            ShowLog = false;
+            SelectedLanguage = "English";
             SaveSettings();
         }
 
@@ -364,7 +369,7 @@ namespace HashTester
             }
             catch (Exception ex)
             {
-                MessageBox.Show(Languages.Translate(Languages.L.TheInitialSetupOfTheFoldersFailedPleaseResolveTheIssueBeforeContinuingToUseTheProgram) + Environment.NewLine + ex.Message, Languages.Translate(Languages.L.Error), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(Languages.TranslateOrDefault("SavingTheSettingsFailed", "Saving the settings failed.") + Environment.NewLine + ex.Message, Languages.Translate(Languages.L.Error), MessageBoxButtons.OK, MessageBoxIcon.Error);
                 DeleteSettingsTempFile();
                 isFileSettingsUsed = false;
                 return;
@@ -391,21 +396,22 @@ namespace HashTester
                         using (StreamReader reader = new StreamReader(fileSettings))
                         {
                             string jsonTemp = reader.ReadToEnd(); //Read the file
-                            var json = JsonConvert.DeserializeObject<dynamic>(jsonTemp); //Deserialize the json
-                            Settings.VisualMode = json.VisualMode;
-                            Settings.OutputType = json.OutputType;
-                            Settings.OutputStyleIncludeHashAlgorithm = json.OutputStyleIncludeHashAlgorithm;
-                            Settings.OutputStyleIncludeNumberOfHash = json.OutputStyleIncludeNumberOfHash;
-                            Settings.OutputStyleIncludeOriginalString = json.OutputStyleIncludeOriginalString;
-                            Settings.OutputStyleIncludeSaltPepper = json.OutputStyleIncludeSaltPepper;
-                            Settings.UseSalt = json.UseSalt;
-                            Settings.UsePepper = json.UsePepper;
-                            Settings.RemindUpdate = json.RemindUpdate;
-                            Settings.threadsUsagePercentage = json.threadsUsagePercentage;
-                            Settings.UpdateUIms = json.UpdateUIms;
-                            Settings.SelectedLanguage = json.SelectedLanguage;
-                            Settings.GithubRequestAPI = json.GithubRequestAPI;
-                            Settings.ShowLog = json.ShowLog;
+                            JObject json = JObject.Parse(jsonTemp); //Parse the json
+                            //Every key is read on its own, a missing/broken key keeps the current value and does not stop the rest
+                            Settings.VisualMode = ReadSetting(json, "VisualMode", Settings.VisualMode);
+                            Settings.OutputType = ReadSetting(json, "OutputType", Settings.OutputType);
+                            Settings.OutputStyleIncludeHashAlgorithm = ReadSetting(json, "OutputStyleIncludeHashAlgorithm", Settings.OutputStyleIncludeHashAlgorithm);
+                            Settings.OutputStyleIncludeNumberOfHash = ReadSetting(json, "OutputStyleIncludeNumberOfHash", Settings.OutputStyleIncludeNumberOfHash);
+                            Settings.OutputStyleIncludeOriginalString = ReadSetting(json, "OutputStyleIncludeOriginalString", Settings.OutputStyleIncludeOriginalString);
+                            Settings.OutputStyleIncludeSaltPepper = ReadSetting(json, "OutputStyleIncludeSaltPepper", Settings.OutputStyleIncludeSaltPepper);
+                            Settings.UseSalt = ReadSetting(json, "UseSalt", Settings.UseSalt);
+                            Settings.UsePepper = ReadSetting(json, "UsePepper", Settings.UsePepper);
+                            Settings.RemindUpdate = ReadSetting(json, "RemindUpdate", Settings.RemindUpdate);
+                            Settings.threadsUsagePercentage = ReadSetting(json, "threadsUsagePercentage", Settings.threadsUsagePercentage);
+                            Settings.UpdateUIms = ReadSetting(json, "UpdateUIms", Settings.UpdateUIms);
+                            Settings.SelectedLanguage = ReadSetting(json, "SelectedLanguage", Settings.SelectedLanguage);
+                            Settings.GithubRequestAPI = ReadSetting(json, "GithubRequestAPI", Settings.GithubRequestAPI);
+                            Settings.ShowLog = ReadSetting(json, "ShowLog", Settings.ShowLog);
                         }
                     }
                 }
@@ -416,14 +422,35 @@ namespace HashTester
                     Console.WriteLine("Could not find settings.json in settings.cs and method LoadSettings");
                 }
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                Console.WriteLine("!ERROR! An Exception has occured when loading settings.json.");
+                Console.WriteLine("!ERROR! An Exception has occured when loading settings.json: " + ex.Message);
+                MessageBox.Show(Languages.TranslateOrDefault("SettingsFileCouldNotBeRead", "The settings file could not be read, the current/default settings will be used."), Languages.Translate(Languages.L.Error), MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             finally
             {
                 isFileSettingsUsed = false;
             }
+        }
+
+        /// <summary>
+        /// Reads one value from the settings json. When the key is missing or has a wrong type, returns the current value
+        /// </summary>
+        private static T ReadSetting<T>(JObject json, string key, T current)
+        {
+            try
+            {
+                JToken token;
+                if (json.TryGetValue(key, out token) && token != null && token.Type != JTokenType.Null)
+                {
+                    return token.ToObject<T>();
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("Could not read setting " + key + ": " + ex.Message);
+            }
+            return current;
         }
 
 
@@ -462,8 +489,8 @@ namespace HashTester
                         writer.WriteLine("·ì¼ÓÁ!¢o¾");
                         writer.WriteLine("#±JÁõâ«ú");
                         writer.WriteLine("<HEX>");
-                        writer.WriteLine("8D-B7-EC-BC-D3-C1-21-A2-6F-BE");
-                        writer.Write("23-B1-4A-81-C1-F5-E2-90-AB-FA");
+                        writer.WriteLine("C2-8D-C2-B7-C3-AC-C2-BC-C3-93-C3-81-21-C2-A2-6F-C2-BE");
+                        writer.Write("23-C2-B1-4A-C2-81-C3-81-C3-B5-C3-A2-C2-90-C2-AB-C3-BA");
                     }
                 }
                 s = Path.Combine(Settings.DirectoryPathToCollisions, "CRC32-Prefab02.txt");
@@ -476,8 +503,8 @@ namespace HashTester
                         writer.WriteLine("'Tõî3»d©");
                         writer.WriteLine("Á#®GµÙÎ.3");
                         writer.WriteLine("<HEX>");
-                        writer.WriteLine("89-27-54-F5-EE-9A-33-BB-64-A9");
-                        writer.WriteLine("C1-23-AE-97-47-B5-D9-CE-2E-33");
+                        writer.WriteLine("C2-89-27-54-C3-B5-C3-AE-C2-9A-33-C2-BB-64-C2-A9");
+                        writer.WriteLine("C3-81-23-C2-AE-C2-97-47-C2-B5-C3-99-C3-8E-2E-33");
                         writer.WriteLine("<HASH>");
                         writer.WriteLine("hash1: 47948a89");
                         writer.Write("hash2: 47948a89");
@@ -1093,7 +1120,7 @@ writer.WriteLine("\"MaximumNumberOfThreads\": \"Maximální počet vláken\",");
 writer.WriteLine("\"MeansOnlyOneThreadMayBeUsedAtAllTimes0\": \"0% znamená, že vždy může být použito pouze jedno vlákno\",");
 writer.WriteLine("\"KnowThatPercentagesArePreferedByTheComputer\": \"Vězte, že počítač upřednostňuje procenta\",");
 writer.WriteLine("\"LowerThreadCountCanSlowDownCalculations\": \"Menší počet vláken může zpomalit výpočty\",");
-writer.WriteLine("\"Save\": \"MISSING_434\",");
+writer.WriteLine("\"Save\": \"Uložit\",");
 writer.WriteLine("\"Default\": \"Výchozí\",");
 writer.WriteLine("\"Cancel\": \"Zrušit\",");
 writer.WriteLine("\"CpuInfo\": \"Informace o procesoru\",");
@@ -1275,7 +1302,7 @@ writer.WriteLine("\"TheInitialSetupOfTheFoldersFailedPleaseResolveTheIssueBefore
 writer.WriteLine("\"PleaseEnterValidInputIntoText01\": \"Prosím zadejte validní vstup do Text01.\",");
 writer.WriteLine("\"PleaseEnterValidInputIntoText02\": \"Prosím zadejte validní vstup do Text02.\",");
 writer.WriteLine("\"CouldNotConvertInputToString\": \"Nepodařilo se převést vstup na string.\",");
-writer.WriteLine("\"UsedAlgorithm\": \"MISSING_11013\",");
+writer.WriteLine("\"UsedAlgorithm\": \"Použitý algoritmus\",");
 writer.WriteLine("\"MainForm\": \"Hlavní formulář\",");
 writer.WriteLine("\"HashCollisionFinder\": \"Vyhledávač kolizí\",");
 writer.WriteLine("\"HashCollisionChecker\": \"Kontrola kolizí\",");

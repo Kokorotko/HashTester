@@ -103,6 +103,16 @@ namespace HashTester
             MultipleHashing
         }
 
+        /// <summary>
+        /// The form is already open: restores it if minimized and brings it to the front
+        /// </summary>
+        private static DialogResult ActivateOpenForm(Form openForm)
+        {
+            if (openForm.WindowState == FormWindowState.Minimized) openForm.WindowState = FormWindowState.Normal;
+            openForm.Activate();
+            return DialogResult.None;
+        }
+
         public static DialogResult SpawnForm(Forms formType, bool modal = false)
         {
             Form form = null;
@@ -111,55 +121,55 @@ namespace HashTester
             switch (formType)
             {
                 case Forms.FileChecksum:
-                    if (Form_FileChecksum != null && !Form_FileChecksum.IsDisposed) return DialogResult.None;
+                    if (Form_FileChecksum != null && !Form_FileChecksum.IsDisposed) return ActivateOpenForm(Form_FileChecksum);
                     Form_FileChecksum = new FileChecksum();
                     form = Form_FileChecksum;
                     break;
 
                 case Forms.Gradual:
-                    if (Form_Gradual != null && !Form_Gradual.IsDisposed) return DialogResult.None;
+                    if (Form_Gradual != null && !Form_Gradual.IsDisposed) return ActivateOpenForm(Form_Gradual);
                     Form_Gradual = new FormGradual();
                     form = Form_Gradual;
                     break;
 
                 case Forms.HashingCollision:
-                    if (Form_HashingCollision != null && !Form_HashingCollision.IsDisposed) return DialogResult.None;
+                    if (Form_HashingCollision != null && !Form_HashingCollision.IsDisposed) return ActivateOpenForm(Form_HashingCollision);
                     Form_HashingCollision = new HashingCollisionForm();
                     form = Form_HashingCollision;
                     break;
 
                 case Forms.PasswordForm:
-                    if (Form_PasswordForm != null && !Form_PasswordForm.IsDisposed) return DialogResult.None;
+                    if (Form_PasswordForm != null && !Form_PasswordForm.IsDisposed) return ActivateOpenForm(Form_PasswordForm);
                     Form_PasswordForm = new PasswordForm();
                     form = Form_PasswordForm;
                     break;
 
                 case Forms.SaltAndPepperTester:
-                    if (Form_SaltAndPepperTester != null && !Form_SaltAndPepperTester.IsDisposed) return DialogResult.None;
+                    if (Form_SaltAndPepperTester != null && !Form_SaltAndPepperTester.IsDisposed) return ActivateOpenForm(Form_SaltAndPepperTester);
                     Form_SaltAndPepperTester = new SaltAndPepperTester();
                     form = Form_SaltAndPepperTester;
                     break;
 
                 case Forms.SaltAndPepperSetup:
-                    if (Form_SaltAndPepperSetup != null && !Form_SaltAndPepperSetup.IsDisposed) return DialogResult.None;
+                    if (Form_SaltAndPepperSetup != null && !Form_SaltAndPepperSetup.IsDisposed) return ActivateOpenForm(Form_SaltAndPepperSetup);
                     Form_SaltAndPepperSetup = new SaltAndPepperSetup();
                     form = Form_SaltAndPepperSetup;
                     break;
 
                 case Forms.ThreadsForm:
-                    if (Form_ThreadsForm != null && !Form_ThreadsForm.IsDisposed) return DialogResult.None;
+                    if (Form_ThreadsForm != null && !Form_ThreadsForm.IsDisposed) return ActivateOpenForm(Form_ThreadsForm);
                     Form_ThreadsForm = new ThreadsForm();
                     form = Form_ThreadsForm;
                     break;
 
                 case Forms.UIUpdateFrequency:
-                    if (Form_UIUpdateFrequency != null && !Form_UIUpdateFrequency.IsDisposed) return DialogResult.None;
+                    if (Form_UIUpdateFrequency != null && !Form_UIUpdateFrequency.IsDisposed) return ActivateOpenForm(Form_UIUpdateFrequency);
                     Form_UIUpdateFrequency = new UIUpdateFrequency();
                     form = Form_UIUpdateFrequency;
                     break;
 
                 case Forms.MultipleHashing:
-                    if (Form_MultipleHashing != null && !Form_MultipleHashing.IsDisposed) return DialogResult.None;
+                    if (Form_MultipleHashing != null && !Form_MultipleHashing.IsDisposed) return ActivateOpenForm(Form_MultipleHashing);
                     Form_MultipleHashing = new MultipleHashing();
                     form = Form_MultipleHashing;
                     break;
@@ -202,6 +212,7 @@ namespace HashTester
                 Settings.LoadSettings();
                 Languages.LoadDictionary(Settings.SelectedLanguage);                                
                 form1.Name = Languages.Translate(Languages.L.Hashtester);
+                form1.Text = Languages.Translate(Languages.L.Hashtester); //Window title (Name is not shown)
                 //Github Check runs on different thread
                 Task.Run(async () =>
                 {
@@ -222,6 +233,11 @@ namespace HashTester
         /// <param name="form">In what form is the wanted listbox</param>
         public static void SaveLog(ListBox listbox, Form form)
         {
+            if (listbox.Items.Count == 0)
+            {
+                MessageBox.Show(Languages.TranslateOrDefault("LogIsEmpty", "The log is empty, there is nothing to save."), Languages.Translate(Languages.L.Info), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
             SaveFileDialog saveFileDialog = new SaveFileDialog();
             saveFileDialog.InitialDirectory = Settings.DirectoryPathToLogs;
             saveFileDialog.Filter = "Text Files (*.txt)|*.txt|All Files (*.*)|*.*";
@@ -230,14 +246,23 @@ namespace HashTester
             saveFileDialog.AddExtension = true;
             if (saveFileDialog.ShowDialog() == DialogResult.OK)
             {
-                using (StreamWriter writer = new StreamWriter(saveFileDialog.FileName))
+                try
                 {
-                    writer.WriteLine(Languages.Translate(Languages.L.LogSavedOn) + ": " + DateTime.Now.ToString("dd.MM.yyyy HH:mm:ss"));
-                    writer.WriteLine(Languages.Translate(Languages.L.LogSavedFrom) + ": " + form.Name);
-                    foreach (string item in listbox.Items)
+                    using (StreamWriter writer = new StreamWriter(saveFileDialog.FileName))
                     {
-                        writer.WriteLine(item);
+                        writer.WriteLine(Languages.Translate(Languages.L.LogSavedOn) + ": " + DateTime.Now.ToString("dd.MM.yyyy HH:mm:ss"));
+                        writer.WriteLine(Languages.Translate(Languages.L.LogSavedFrom) + ": " + form.Name);
+                        foreach (object item in listbox.Items)
+                        {
+                            writer.WriteLine(item);
+                        }
                     }
+                }
+                catch (Exception ex)
+                {
+                    //Locked file, no permission, full disk...
+                    MessageBox.Show(Languages.Translate(Languages.L.AnErrorHasOccuredInTheProgram) + Environment.NewLine + ex.Message, Languages.Translate(Languages.L.Error), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return;
                 }
                 MessageBox.Show(Languages.Translate(Languages.L.LogSaveSuccessfully), Languages.Translate(Languages.L.Saved), MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
@@ -416,9 +441,17 @@ namespace HashTester
             menuStrip.BackColor = backColor;
             menuStrip.ForeColor = textColor;
 
-            foreach (ToolStripMenuItem menuItem in menuStrip.Items)
+            foreach (ToolStripItem item in menuStrip.Items)
             {
-                ApplyThemeToMenuItem(menuItem, backColor, textColor); //Dont worry, it stops...one day
+                if (item is ToolStripMenuItem menuItem)
+                {
+                    ApplyThemeToMenuItem(menuItem, backColor, textColor); //Dont worry, it stops...one day
+                }
+                else //Separator, status label...
+                {
+                    item.BackColor = backColor;
+                    item.ForeColor = textColor;
+                }
             }
         }
 
@@ -454,12 +487,13 @@ namespace HashTester
         /// <returns></returns>
         public static string ConvertStringToHex(string text)
         {
+            if (text == null) return string.Empty;
             var hexBuilder = new StringBuilder();
-            for (int i = 0; i < text.Length; i++)
+            foreach (byte b in Encoding.UTF8.GetBytes(text)) //Hashes are made from UTF-8 bytes, not from UTF-16 code units
             {
-                hexBuilder.AppendFormat("{0:X2}", (int)text[i]);
+                hexBuilder.AppendFormat("{0:x2}", b);
             }
-            return hexBuilder.ToString().ToLower();
+            return hexBuilder.ToString();
         }
 
         #endregion
@@ -476,14 +510,12 @@ namespace HashTester
 
             form.SuspendLayout();
             Console.WriteLine("Reloading form language: " + Settings.SelectedLanguage);
+            ReloadControl(form); //Title of the window
             ReloadControls(form); //Reload all controls with the new language
-            Form.ActiveForm?.Invoke((MethodInvoker)delegate
+            if (form is ThreadsForm threadsForm) //The form that is being reloaded, not the one that happens to be active
             {
-                if (Form.ActiveForm is ThreadsForm threadsForm)
-                {
-                    threadsForm.SetCPUInfo();
-                }
-            });
+                threadsForm.SetCPUInfo();
+            }
             form.ResumeLayout(true);
             form.PerformLayout();
             form.Invalidate(true);
@@ -598,7 +630,8 @@ namespace HashTester
         /// <param name="item"></param>
         private static void ReloadToolStripItem(ToolStripItem item)
         {
-            item.Text = Languages.TranslateFromTag((string)item.Tag);
+            string tag = item.Tag as string;
+            if (!string.IsNullOrEmpty(tag)) item.Text = Languages.TranslateFromTag(tag); //Items without a tag (separators...) keep their text
 
             if (item is ToolStripDropDownItem dd)
             {

@@ -6,6 +6,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics.Eventing.Reader;
 using System.Management;
 using System.Windows.Forms;
@@ -169,6 +170,7 @@ namespace HashTester
 
             SetCPUInfo();
             percentage = Settings.ThreadsUsagePercentage;
+            int threadsUsed = (int)Math.Ceiling(percentage / 100.0 * numberOfThreadsInCPU); //Same as FormManagement.NumberOfThreadsToUse()
             if (percentage == 100)
             {
                 radioButtonPercentHunred.Checked = true;
@@ -194,22 +196,22 @@ namespace HashTester
                 radioButtonPercentZero.Checked = true;
                 textBoxPercent.Text = "0";
             }
-            else if (percentage * numberOfThreadsInCPU == 1)
+            else if (threadsUsed == 1)
             {
                 radioButtonThread1.Checked = true;
                 textBoxThread.Text = "1";
             }
-            else if (percentage / 100.00 * numberOfThreadsInCPU == 2)
+            else if (threadsUsed == 2)
             {
                 radioButtonThread2.Checked = true;
                 textBoxThread.Text = "2";
             }
-            else if (percentage / 100.00 * numberOfThreadsInCPU == 4)
+            else if (threadsUsed == 4)
             {
                 radioButtonThread3.Checked = true;
                 textBoxThread.Text = "4";
             }
-            else if (percentage / 100.00 * numberOfThreadsInCPU == 8)
+            else if (threadsUsed == 8)
             {
                 radioButtonThread4.Checked = true;
                 textBoxThread.Text = "8";
@@ -246,23 +248,39 @@ namespace HashTester
             labelPreference.Text = "*" + Languages.Translate(Languages.L.KnowThatPercentagesArePreferedByTheComputer);
             labelCalculations.Text = "*" + Languages.Translate(Languages.L.LowerThreadCountCanSlowDownCalculations);
             // Get CPU Information using WMI
+            string unknown = Languages.Translate(Languages.L.Unknown);
+            List<string> names = new List<string>();
+            List<string> manufacturers = new List<string>();
+            List<string> descriptions = new List<string>();
+            List<string> speeds = new List<string>();
+            long cores = 0;
+            long threads = 0;
+            bool coresKnown = false;
+            bool threadsKnown = false;
             try
             {
                 ManagementObjectSearcher searcher = new ManagementObjectSearcher("SELECT * FROM Win32_Processor");
-                foreach (ManagementObject obj in searcher.Get())
+                foreach (ManagementObject obj in searcher.Get()) //More CPUs ==> all of them, not only the last one
                 {
-                    labelCPUName.Text = Languages.Translate(Languages.L.Name) + ": " + (obj["Name"] ?? Languages.Translate(Languages.L.Unknown));
-                    labelCPUManufacturer.Text = Languages.Translate(Languages.L.Manufacturer) + ": " + (obj["Manufacturer"] ?? Languages.Translate(Languages.L.Unknown));
-                    labelCPUDescription.Text = Languages.Translate(Languages.L.CpuDescription) + ": " + (obj["Description"] ?? Languages.Translate(Languages.L.Unknown));
-                    labelCPUCores.Text = Languages.Translate(Languages.L.NumberOfCores) + ": " + (obj["NumberOfCores"] ?? Languages.Translate(Languages.L.Unknown));
-                    labelCPUThread.Text = Languages.Translate(Languages.L.NumberOfThreads) + ": " + (obj["NumberOfLogicalProcessors"] ?? Languages.Translate(Languages.L.Unknown));
-                    labelCPUMaxSpeed.Text = Languages.Translate(Languages.L.MaxClockSpeed) + ": " + (obj["MaxClockSpeed"] ?? Languages.Translate(Languages.L.Unknown)) + " " + Languages.Translate(Languages.L.Mhz);
+                    if (obj["Name"] != null && !names.Contains(obj["Name"].ToString())) names.Add(obj["Name"].ToString());
+                    if (obj["Manufacturer"] != null && !manufacturers.Contains(obj["Manufacturer"].ToString())) manufacturers.Add(obj["Manufacturer"].ToString());
+                    if (obj["Description"] != null && !descriptions.Contains(obj["Description"].ToString())) descriptions.Add(obj["Description"].ToString());
+                    if (obj["MaxClockSpeed"] != null && !speeds.Contains(obj["MaxClockSpeed"].ToString())) speeds.Add(obj["MaxClockSpeed"].ToString());
+                    if (obj["NumberOfCores"] != null) { cores += Convert.ToInt64(obj["NumberOfCores"]); coresKnown = true; }
+                    if (obj["NumberOfLogicalProcessors"] != null) { threads += Convert.ToInt64(obj["NumberOfLogicalProcessors"]); threadsKnown = true; }
                 }
             }
             catch (Exception ex)
             {
-                MessageBox.Show(Languages.Translate(Languages.L.ErrorFetchingCpuDetails) + ": " + ex.Message, Languages.Translate(Languages.L.Error), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                //The CPU info is only informative ==> "Unknown" instead of a MessageBox every time the form is loaded
+                Console.WriteLine(Languages.Translate(Languages.L.ErrorFetchingCpuDetails) + ": " + ex.Message);
             }
+            labelCPUName.Text = Languages.Translate(Languages.L.Name) + ": " + (names.Count > 0 ? string.Join(" | ", names) : unknown);
+            labelCPUManufacturer.Text = Languages.Translate(Languages.L.Manufacturer) + ": " + (manufacturers.Count > 0 ? string.Join(" | ", manufacturers) : unknown);
+            labelCPUDescription.Text = Languages.Translate(Languages.L.CpuDescription) + ": " + (descriptions.Count > 0 ? string.Join(" | ", descriptions) : unknown);
+            labelCPUCores.Text = Languages.Translate(Languages.L.NumberOfCores) + ": " + (coresKnown ? cores.ToString() : unknown);
+            labelCPUThread.Text = Languages.Translate(Languages.L.NumberOfThreads) + ": " + (threadsKnown ? threads.ToString() : unknown);
+            labelCPUMaxSpeed.Text = Languages.Translate(Languages.L.MaxClockSpeed) + ": " + (speeds.Count > 0 ? string.Join(" | ", speeds) : unknown) + " " + Languages.Translate(Languages.L.Mhz);
         }
 
         /// <summary>
@@ -276,6 +294,7 @@ namespace HashTester
             {
                 Percentage = int.Parse(textBoxPercent.Text);
                 Settings.ThreadsUsagePercentage = Percentage;
+                Settings.SaveSettings(); //Not only at the end of the program (a crash would lose it)
                 unsavedChanges = false;
                 DialogResult = DialogResult.OK;
             }
@@ -314,6 +333,7 @@ namespace HashTester
                             {
                                 Percentage = int.Parse(textBoxPercent.Text);
                                 Settings.ThreadsUsagePercentage = Percentage;
+                                Settings.SaveSettings();
                                 unsavedChanges = false;
                                 DialogResult = DialogResult.OK;
                             }

@@ -29,7 +29,7 @@ namespace HashTester
             get 
             {
                 if (miliseconds > 7 && miliseconds < 1001) return miliseconds;
-                else return 34;
+                else return 32; //Same as the default UpdateUIms in Settings
             }
         }
 
@@ -49,8 +49,13 @@ namespace HashTester
         /// <param name="e"></param>
         private void button3_Click(object sender, EventArgs e) //Base Value
         {
-            fps = 30;
-            textBoxFPS.Text = fps.ToString();
+            //30 fps = 32 ms, the same as the default in Settings (typing 30 into the fps box would give 34 ms)
+            if (radioButton3.Checked)
+            {
+                textBoxFPS.Text = "30";
+                textBoxMiliseconds.Text = "32";
+            }
+            else radioButton3.Checked = true; //The handler sets both texts
         }
 
         /// <summary>
@@ -99,13 +104,16 @@ namespace HashTester
             else if (radioButton7.Checked) { DeselectAllRadioButtons(radioButton7); fps = 10; miliseconds = 100; radioButtonSet = true; }
             else if (radioButton6.Checked) { DeselectAllRadioButtons(radioButton6); fps = 20; miliseconds = 50; radioButtonSet = true; }
 
-            if (fps > 0)
+            if (!radioButtonSet) //A preset already has its own milliseconds (30 fps = 32 ms, not 1000 / 30 = 33)
             {
-                miliseconds = 1000 / fps;
-            }
-            else
-            {
-                fps = 1000 / miliseconds;
+                if (fps > 0)
+                {
+                    miliseconds = 1000 / fps;
+                }
+                else if (miliseconds > 0)
+                {
+                    fps = 1000 / miliseconds;
+                }
             }
 
             textBoxFPS.Text = fps.ToString();
@@ -127,9 +135,13 @@ namespace HashTester
             if (!radioButtonSet)
             {
                 DeselectAllRadioButtons();
-                if (double.TryParse(textBoxFPS.Text, out double temp) && temp > 0)
+                if (int.TryParse(textBoxFPS.Text, out int temp) && temp > 0) //Whole numbers, the same as the Save button
                 {
-                    if (temp > 125) textBoxMiliseconds.Text = "8";
+                    if (temp > 125)
+                    {
+                        textBoxFPS.Text = "125"; //No giant number left in the box
+                        textBoxMiliseconds.Text = "8";
+                    }
                     else textBoxMiliseconds.Text = Math.Ceiling(1000.0 / temp).ToString();
                 }
                 else textBoxMiliseconds.Text = "";
@@ -150,7 +162,7 @@ namespace HashTester
             if (!radioButtonSet)
             {
                 DeselectAllRadioButtons();
-                if (double.TryParse(textBoxMiliseconds.Text, out double temp) && temp > 0)
+                if (int.TryParse(textBoxMiliseconds.Text, out int temp) && temp > 0)
                 {
                     if (temp < 8)
                     {
@@ -177,9 +189,18 @@ namespace HashTester
         /// </summary>
         private void DeselectAllRadioButtons()
         {
-            foreach (Control control in this.Controls)
+            DeselectRadioButtonsIn(this, null);
+        }
+
+        /// <summary>
+        /// Recursively unchecks radio buttons (also those inside groups and panels)
+        /// </summary>
+        private void DeselectRadioButtonsIn(Control parent, RadioButton except)
+        {
+            foreach (Control control in parent.Controls)
             {
-                if (control is RadioButton) (control as RadioButton).Checked = false;
+                if (control is RadioButton radio && radio != except) radio.Checked = false;
+                if (control.HasChildren) DeselectRadioButtonsIn(control, except);
             }
         }
 
@@ -189,13 +210,7 @@ namespace HashTester
         /// <param name="radioButton"></param>
         private void DeselectAllRadioButtons(RadioButton radioButton)
         {
-            foreach (Control control in this.Controls)
-            {
-                if (control is RadioButton && control!= radioButton)
-                {
-                    (control as RadioButton).Checked = false;
-                }
-            }
+            DeselectRadioButtonsIn(this, radioButton);
         }
 
         /// <summary>

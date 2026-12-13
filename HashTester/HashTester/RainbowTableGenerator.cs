@@ -76,6 +76,7 @@ namespace HashTester
                 ResetValues();
                 stopwatch = Stopwatch.StartNew();
                 if (!File.Exists(fileInputPath)) { return false; }
+                if (IsSameFile(fileInputPath, fileOutputPath)) { ShowSameFileError(); return false; }
                 using (StreamReader reader = new StreamReader(fileInputPath))
                 {
                     allLinesInInputFile = File.ReadLines(fileInputPath).LongCount();
@@ -130,7 +131,16 @@ namespace HashTester
             {
                 ResetValues();
                 stopwatch = Stopwatch.StartNew();
-                if (!File.Exists(fileInputPath)) { return false; }                
+                if (!File.Exists(fileInputPath)) { return false; }
+                if (IsSameFile(fileInputPath, fileOutputPath)) { ShowSameFileError(); return false; } //The output would overwrite the wordlist
+                //Unique temp names, so they never collide with files of the user
+                string runId = Guid.NewGuid().ToString("N").Substring(0, 8);
+                string tempFolder = Path.GetDirectoryName(fileOutputPath);
+                for (int i = 0; i < numberOfThreadsUsed; i++)
+                {
+                    tempFilesInput[i] = Path.Combine(tempFolder, "tempSplit-" + runId + "-" + i + ".txt");
+                    tempFilesOutput[i] = Path.Combine(tempFolder, "tempRainbow-" + runId + "-" + i + ".txt");
+                }
                 using (StreamReader reader = new StreamReader(fileInputPath)) //Number of lines in a file
                 {
                     long temp = 0;
@@ -141,7 +151,7 @@ namespace HashTester
                     }
                     allLinesInInputFile = temp;
                 }
-                LogOutput = Languages.Translate(Languages.L.WarningIfTheresNothingAfterTheItWillSetTheSettingIntoDefault) + ": " + allLinesInInputFile;
+                LogOutput = Languages.Translate(Languages.L.NumberOfLinesToProcess) + ": " + allLinesInInputFile;
                 long numberOfCurrentLines = 0;
                 
                 using (StreamReader readerInput = new StreamReader(fileInputPath)) // Split the file
@@ -155,8 +165,6 @@ namespace HashTester
                             return false; // Stop if canceled
                         }
 
-                        tempFilesInput[i] = Path.Combine(Path.GetDirectoryName(fileOutputPath), "tempSplit-" + i + ".txt");
-                        tempFilesOutput[i] = Path.Combine(Path.GetDirectoryName(fileOutputPath), "tempRainbow-" + i + ".txt");
                         long numberOfLinesForThread = allLinesInInputFile / numberOfThreadsUsed;
 
                         using (StreamWriter writer = new StreamWriter(tempFilesInput[i]))
@@ -199,13 +207,10 @@ namespace HashTester
                     string outputFile = tempFilesOutput[i];
                     tasks.Add(Task.Run(() =>
                     {
-                        if (cancellationTokenSource.Token.IsCancellationRequested)
-                        {
-                            RemoveFilesQuestionMultiThread(tempFilesInput, tempFilesOutput);
-                            return;
-                        }
+                        //The question about the temp files is asked once, after all tasks are done (and no token here, it would throw TaskCanceledException in WhenAll)
+                        if (cancellationTokenSource.Token.IsCancellationRequested) return;
                         GenerateRainbowTableMultiThreadForSingleThread(inputFile, outputFile, hashingAlgorithm);
-                    }, cancellationTokenSource.Token));
+                    }));
                 }
 
                 // Wait for all tasks to complete
@@ -296,6 +301,26 @@ namespace HashTester
         }
 
         /// <summary>
+        /// True if both paths lead to the same file
+        /// </summary>
+        private static bool IsSameFile(string pathA, string pathB)
+        {
+            try
+            {
+                return string.Equals(Path.GetFullPath(pathA), Path.GetFullPath(pathB), StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception)
+            {
+                return false; //Invalid paths are reported by the normal flow
+            }
+        }
+
+        private static void ShowSameFileError()
+        {
+            MessageBox.Show(Languages.TranslateOrDefault("OutputFileMustDifferFromInput", "The output file must be different from the input file."), Languages.Translate(Languages.L.Error), MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+
+        /// <summary>
         /// Resets all values
         /// </summary>
         public void ResetValues()
@@ -352,7 +377,7 @@ namespace HashTester
                     for(int i = 1; i < tempFilesOutput.Length + 1; i++)
                     {
                         string path = Path.Combine(rename, "failedRainbowTable-" + i + "-" + time + ".txt");
-                        File.Move(tempFilesOutput[i - 1], path);
+                        if (File.Exists(tempFilesOutput[i - 1])) File.Move(tempFilesOutput[i - 1], path); //Not started threads have no output
                     } 
                 }
                 catch (Exception ex)
